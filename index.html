@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROW-SOLE</title>
+<style>
+  :root { --bg:#fff; --fg:#111; --mute:#777; --panel:#f3f3f3; --accent:#0a7; --red:#e33; --zone:#fbb; }
+  [data-theme="dark"] { --bg:#000; --fg:#fff; --mute:#999; --panel:#161616; --accent:#0f9; --red:#f44; --zone:#511; }
+  html,body { margin:0; background:var(--bg); color:var(--fg); font:16px system-ui,sans-serif; }
+  .top { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:10px 16px; background:var(--panel); }
+  button { font:inherit; padding:8px 14px; border:1px solid var(--mute); border-radius:8px; background:var(--bg); color:var(--fg); cursor:pointer; }
+  button.on { border-color:var(--accent); color:var(--accent); font-weight:600; }
+  button.rec { border-color:var(--red); color:var(--red); }
+  label { font-size:14px; color:var(--mute); display:flex; align-items:center; gap:6px; }
+  main { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:16px; max-width:1100px; margin:auto; }
+  @media (max-width:800px){ main{ grid-template-columns:1fr; } }
+  .card { background:var(--panel); border-radius:12px; padding:16px; }
+  h2 { margin:0 0 8px; font-size:14px; color:var(--mute); text-transform:uppercase; letter-spacing:.06em; }
+  svg { width:100%; height:auto; display:block; }
+  .big { font-size:48px; font-weight:700; text-align:center; font-variant-numeric:tabular-nums; }
+  .row { display:flex; gap:16px; justify-content:space-around; font-size:14px; color:var(--mute); }
+  .feet { display:flex; gap:12px; justify-content:center; }
+  .feet canvas { width:220px; height:auto; display:block; }
+  .legend { display:flex; align-items:center; gap:8px; justify-content:center; font-size:12px; color:var(--mute); margin-top:8px; }
+  .legend .bar { width:200px; height:10px; border-radius:5px; background:linear-gradient(90deg,#1a1a4d,#2b5bd6,#20c6b4,#f6e626,#ff8c1a,#e3001b); }
+  input[type=range] { width:160px; }
+  .logo { height:26px; display:block; margin-right:8px; }
+  .logo.dk { display:none; }
+  [data-theme="dark"] .logo.lt { display:none; }
+  [data-theme="dark"] .logo.dk { display:block; }
+</style>
+</head>
+<body>
+<div class="top">
+  <img class="logo lt" src="row_sole_black_transparent.svg" alt="ROW-SOLE">
+  <img class="logo dk" src="row_sole_white_transparent.svg" alt="ROW-SOLE">
+  <button id="cL">Connect LEFT</button>
+  <button id="cR">Connect RIGHT</button>
+  <label><input type="checkbox" id="sim"> simulate other foot</label>
+  <button id="tare">Tare</button>
+  <button id="rec" class="rec">● Record</button>
+  <label>Fence ±<span id="fv">10</span>% <input type="range" id="fence" min="2" max="40" value="10"></label>
+  <label>Smooth <input type="range" id="smooth" min="1" max="30" value="8"></label>
+  <label><input type="checkbox" id="beep" checked> beep</label>
+  <label><input type="checkbox" id="dark"> dark</label>
+  <span id="status" style="margin-left:auto;color:var(--mute);font-size:14px">not connected</span>
+</div>
+<main>
+  <div class="card">
+    <h2>Balance</h2>
+    <svg viewBox="0 0 400 230" id="gauge"></svg>
+    <div class="big" id="bal">—</div>
+    <div class="row"><span>L mean <b id="lm">—</b></span><span>R mean <b id="rm">—</b></span><span>rate <b id="hz">—</b> Hz</span></div>
+  </div>
+  <div class="card">
+    <h2>Heatmap</h2>
+    <div class="feet">
+      <div><canvas id="fL" width="300" height="690"></canvas><div style="text-align:center;color:var(--mute)">LEFT</div></div>
+      <div><canvas id="fR" width="300" height="690"></canvas><div style="text-align:center;color:var(--mute)">RIGHT</div></div>
+    </div>
+    <div class="legend">0 <div class="bar"></div> 3000 &nbsp; <label>scale <input type="range" id="full" min="500" max="4095" value="3000" style="width:100px"></label></div>
+  </div>
+</main>
+
+<script>
+// ---------- BLE ----------
+const SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const CHR = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const feet = { L:{pads:new Array(17).fill(0), tare:new Array(17).fill(0), dev:null, n:0, t:0},
+               R:{pads:new Array(17).fill(0), tare:new Array(17).fill(0), dev:null, n:0, t:0} };
+
+async function connect(side){
+  const dev = await navigator.bluetooth.requestDevice({ filters:[{name: side==='L'?'ROW_LEFT':'ROW_RIGHT'}], optionalServices:[SVC] });
+  const gatt = await dev.gatt.connect();
+  const ch = await (await gatt.getPrimaryService(SVC)).getCharacteristic(CHR);
+  ch.addEventListener('characteristicvaluechanged', e => onPacket(side, e.target.value));
+  await ch.startNotifications();
+  feet[side].dev = dev;
+  document.getElementById('c'+side).classList.add('on');
+  dev.addEventListener('gattserverdisconnected', () => { feet[side].dev=null; document.getElementById('c'+side).classList.remove('on'); });
+}
+function onPacket(side, dv){
+  const f = feet[side];
+  for (let p=1;p<=16;p++) f.pads[p] = dv.getUint16(4+2*p, true);
+  f.n++; f.t = performance.now();
+  if (recording) log.push([Date.now(), side, dv.getUint16(0,true), dv.getUint32(2,true), ...f.pads.slice(1)].join(','));
+}
+document.getElementById('cL').onclick = () => connect('L').catch(e=>alert(e));
+document.getElementById('cR').onclick = () => connect('R').catch(e=>alert(e));
+
+// ---------- processing ----------
+const $ = id => document.getElementById(id);
+let smoothed = 0, inFence = true, recording=false, log=[];
+function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
+$('tare').onclick = () => { for (const s of 'LR') feet[s].tare = feet[s].pads.slice(); };
+$('rec').onclick = () => {
+  recording = !recording;
+  $('rec').textContent = recording ? '■ Stop' : '● Record';
+  if (!recording && log.length){
+    const blob = new Blob(['t_ms,foot,seq,dev_ms,'+Array.from({length:16},(_,i)=>'p'+(i+1)).join(',')+'\n'+log.join('\n')], {type:'text/csv'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = 'rowbot_'+new Date().toISOString().replace(/[:T]/g,'-').slice(0,19)+'.csv'; a.click(); log=[];
+  }
+};
+$('fence').oninput = e => $('fv').textContent = e.target.value;
+$('dark').onchange = e => document.documentElement.dataset.theme = e.target.checked ? 'dark' : '';
+
+// ---------- audio ----------
+let ac;
+function tone(freq){ if(!$('beep').checked) return; ac = ac || new AudioContext(); const o=ac.createOscillator(), g=ac.createGain();
+  o.frequency.value=freq; o.connect(g); g.connect(ac.destination); g.gain.setValueAtTime(.2,ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001, ac.currentTime+.15); o.start(); o.stop(ac.currentTime+.15); }
+
+// ---------- gauge ----------
+const g = $('gauge');
+function drawGauge(bal, fence){
+  const cx=200, cy=200, r=170;
+  const pt = a => [cx + r*Math.cos(Math.PI*(1-a)), cy - r*Math.sin(Math.PI*(1-a))]; // a: 0..1 left..right
+  const arc = (a0,a1,col) => { const [x0,y0]=pt(a0),[x1,y1]=pt(a1); return `<path d="M${x0},${y0} A${r},${r} 0 0 1 ${x1},${y1}" stroke="${col}" stroke-width="22" fill="none"/>`; };
+  const f = fence/100, left = 0.5-f/2, right = 0.5+f/2;
+  let s = arc(0, left, 'var(--zone)') + arc(left, right, 'var(--panel)') + arc(right, 1, 'var(--zone)');
+  s += `<path d="M${pt(0)} A${r},${r} 0 0 1 ${pt(1)}" stroke="var(--mute)" stroke-width="1" fill="none"/>`;
+  for (const a of [0,.25,.5,.75,1]) { const [x,y]=pt(a); s += `<line x1="${x}" y1="${y}" x2="${cx+(x-cx)*.92}" y2="${cy+(y-cy)*.92}" stroke="var(--fg)" stroke-width="2"/>`; }
+  const na = 0.5 + Math.max(-1,Math.min(1,bal))/2;
+  const [nx,ny] = pt(na);
+  const colour = Math.abs(bal) > f/1 ? 'var(--red)' : 'var(--accent)';
+  s += `<line x1="${cx}" y1="${cy}" x2="${cx+(nx-cx)*.95}" y2="${cy+(ny-cy)*.95}" stroke="${colour}" stroke-width="6" stroke-linecap="round"/>`;
+  s += `<circle cx="${cx}" cy="${cy}" r="10" fill="${colour}"/>`;
+  s += `<text x="20" y="225" fill="var(--mute)" font-size="14">LEFT</text><text x="380" y="225" fill="var(--mute)" font-size="14" text-anchor="end">RIGHT</text>`;
+  g.innerHTML = s;
+}
+
+// ---------- heatmap ----------
+// pad centres on a right foot, viewBox 100 x 230 (toe at top, big-toe side at x≈30). Left foot is mirrored.
+const POS = { 1:[38,198], 2:[62,198],
+              3:[36,152], 4:[56,152], 5:[76,152],
+              6:[34,120], 7:[56,120], 8:[78,120],
+              9:[30,88], 10:[54,88], 11:[78,88],
+              12:[28,56], 13:[52,56], 14:[76,56],
+              15:[34,26], 16:[58,26] };
+const OUTLINE = new Path2D('M44,3 C66,3 84,14 90,38 C96,62 94,92 90,120 C87,142 84,160 82,178 C80,200 72,227 50,227 C28,227 18,208 16,186 C14,166 20,142 20,120 C20,96 6,72 10,46 C14,20 26,3 44,3 Z');
+let FULL = 3000;                // reading that maps to red
+$('full').oninput = e => FULL = +e.target.value;
+const W=100, H=230;
+// Jet-style palette as a 256-entry lookup
+const STOPS = [[0,26,26,77],[.2,43,91,214],[.4,32,198,180],[.6,246,230,38],[.8,255,140,26],[1,227,0,27]];
+const LUT = new Uint8ClampedArray(256*3);
+for (let i=0;i<256;i++){ const t=i/255; for (let k=1;k<STOPS.length;k++){ if (t<=STOPS[k][0]){ const a=STOPS[k-1],b=STOPS[k],u=(t-a[0])/(b[0]-a[0]);
+  LUT[i*3]=a[1]+(b[1]-a[1])*u; LUT[i*3+1]=a[2]+(b[2]-a[2])*u; LUT[i*3+2]=a[3]+(b[3]-a[3])*u; break; } } }
+// Smooth heatmap: every pixel is an inverse-distance blend of the 16 pads, clipped to the insole outline
+const PADS = Object.keys(POS).map(Number);
+const SCALE = 3, RW = W*SCALE, RH = H*SCALE;
+const WEIGHTS = new Float32Array(RW*RH*16);
+const probe = document.createElement('canvas').getContext('2d');
+const INSIDE = new Uint8Array(RW*RH);
+for (let y=0;y<RH;y++) for (let x=0;x<RW;x++){ const i=y*RW+x, fx=x/SCALE, fy=y/SCALE;
+  INSIDE[i] = probe.isPointInPath(OUTLINE, fx, fy) ? 1 : 0; if (!INSIDE[i]) continue;
+  let sum=0; const base=i*16;
+  for (let k=0;k<16;k++){ const [px,py]=POS[PADS[k]]; const d2=(fx-px)*(fx-px)+(fy-py)*(fy-py); const w=1/(d2*d2/400+1); WEIGHTS[base+k]=w; sum+=w; }
+  for (let k=0;k<16;k++) WEIGHTS[base+k]/=sum; }
+const ctxs = {}, imgs = {}, tmp = document.createElement('canvas'); tmp.width=RW; tmp.height=RH;
+for (const side of 'LR'){ ctxs[side]=$('f'+side).getContext('2d'); imgs[side]=ctxs[side].createImageData(RW,RH); }
+function drawFoot(side){
+  const f=feet[side], ctx=ctxs[side], img=imgs[side], d=img.data;
+  const v = PADS.map(p => Math.max(0, f.pads[p]-f.tare[p]));
+  for (let i=0;i<RW*RH;i++){ if (!INSIDE[i]){ d[i*4+3]=0; continue; } let s=0; const base=i*16; for (let k=0;k<16;k++) s += WEIGHTS[base+k]*v[k];
+    const t = Math.min(255, s/FULL*255|0); d[i*4]=LUT[t*3]; d[i*4+1]=LUT[t*3+1]; d[i*4+2]=LUT[t*3+2]; d[i*4+3]=255; }
+  tmp.getContext('2d').putImageData(img,0,0);
+  ctx.clearRect(0,0,RW,RH); ctx.save();
+  if (side==='L'){ ctx.translate(RW,0); ctx.scale(-1,1); }
+  ctx.drawImage(tmp,0,0);
+  ctx.scale(SCALE,SCALE); ctx.lineWidth=0.8; ctx.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--fg').trim()||'#888'; ctx.stroke(OUTLINE);
+  ctx.restore();
+}
+
+// ---------- main loop ----------
+let frames=0, lastHz=performance.now();
+function tick(){
+  if ($('sim').checked){ const src = feet.L.dev?'L':'R', dst = src==='L'?'R':'L';
+    for(let p=1;p<=16;p++) feet[dst].pads[p] = feet[src].pads[p]*(0.9+0.2*Math.sin(performance.now()/700)); feet[dst].n = feet[src].n; }
+  const lm = mean(feet.L), rm = mean(feet.R), tot = lm+rm;
+  const bal = tot > 60 ? (rm-lm)/tot : 0;               // -1 all left, +1 all right; dead below noise floor
+  const k = 1/+$('smooth').value; smoothed += (bal-smoothed)*k;
+  const fence = +$('fence').value;
+  drawGauge(smoothed, fence);
+  $('bal').textContent = (smoothed*100).toFixed(0).replace(/^(-?)/, (m,s)=>s||'+') + '%';
+  $('lm').textContent = lm.toFixed(0); $('rm').textContent = rm.toFixed(0);
+  const out = Math.abs(smoothed)*100 > fence/2, back = Math.abs(smoothed)*100 < fence/2 - 2;
+  if (inFence && out){ inFence=false; tone(smoothed>0?880:440); } else if (!inFence && back) inFence=true;
+  if (!inFence && frames%15===0) tone(smoothed>0?880:440);
+  if (frames%2===0) for (const side of 'LR') drawFoot(side);
+  if (++frames%30===0){ const now=performance.now(); $('hz').textContent = (feet.L.n+feet.R.n)/((now-lastHz)/1000)/( (feet.L.dev?1:0)+(feet.R.dev?1:0) || 1 ) | 0; feet.L.n=feet.R.n=0; lastHz=now; }
+  $('status').textContent = (feet.L.dev?'L ':'')+(feet.R.dev?'R ':'')+(feet.L.dev||feet.R.dev?'connected':'not connected')+(recording?' · REC '+log.length:'');
+  requestAnimationFrame(tick);
+}
+drawGauge(0,10); tick();
+</script>
+</body>
+</html>
