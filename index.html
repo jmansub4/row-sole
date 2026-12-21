@@ -59,6 +59,7 @@
       <div><canvas id="fL" width="300" height="690"></canvas><div style="text-align:center;color:var(--mute)">LEFT</div></div>
       <div><canvas id="fR" width="300" height="690"></canvas><div style="text-align:center;color:var(--mute)">RIGHT</div></div>
     </div>
+    <div id="hmerr" style="display:none;color:var(--red);font-size:12px;text-align:center;margin-top:6px"></div>
     <div class="legend">0 <div class="bar"></div> 3000 &nbsp; <label>scale <input type="range" id="full" min="500" max="4095" value="3000" style="width:100px"></label></div>
   </div>
 </main>
@@ -91,6 +92,7 @@ document.getElementById('cR').onclick = () => connect('R').catch(e=>alert(e));
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
+window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
 let smoothed = 0, inFence = true, recording=false, log=[];
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
 $('tare').onclick = () => { for (const s of 'LR') feet[s].tare = feet[s].pads.slice(); };
@@ -139,7 +141,7 @@ const POS = { 1:[38,198], 2:[62,198],
               9:[30,88], 10:[54,88], 11:[78,88],
               12:[28,56], 13:[52,56], 14:[76,56],
               15:[34,26], 16:[58,26] };
-const OUTLINE = new Path2D('M44,3 C66,3 84,14 90,38 C96,62 94,92 90,120 C87,142 84,160 82,178 C80,200 72,227 50,227 C28,227 18,208 16,186 C14,166 20,142 20,120 C20,96 6,72 10,46 C14,20 26,3 44,3 Z');
+const OUTLINE_D = 'M44,3 C66,3 84,14 90,38 C96,62 94,92 90,120 C87,142 84,160 82,178 C80,200 72,227 50,227 C28,227 18,208 16,186 C14,166 20,142 20,120 C20,96 6,72 10,46 C14,20 26,3 44,3 Z';
 let FULL = 3000;                // reading that maps to red
 $('full').oninput = e => FULL = +e.target.value;
 const W=100, H=230;
@@ -148,29 +150,64 @@ const STOPS = [[0,26,26,77],[.2,43,91,214],[.4,32,198,180],[.6,246,230,38],[.8,2
 const LUT = new Uint8ClampedArray(256*3);
 for (let i=0;i<256;i++){ const t=i/255; for (let k=1;k<STOPS.length;k++){ if (t<=STOPS[k][0]){ const a=STOPS[k-1],b=STOPS[k],u=(t-a[0])/(b[0]-a[0]);
   LUT[i*3]=a[1]+(b[1]-a[1])*u; LUT[i*3+1]=a[2]+(b[2]-a[2])*u; LUT[i*3+2]=a[3]+(b[3]-a[3])*u; break; } } }
-// Smooth heatmap: every pixel is an inverse-distance blend of the 16 pads, clipped to the insole outline
+// Smooth heatmap: every pixel is an inverse-distance blend of the 16 pads, clipped to the insole outline.
+// Built to run in iOS WebKit (Bluefy / beacio) as well as Chrome: the outline mask is rasterised instead of
+// using isPointInPath, every ImageData stays with the canvas it was made on, and errors are shown on the page.
 const PADS = Object.keys(POS).map(Number);
-const SCALE = 3, RW = W*SCALE, RH = H*SCALE;
-const WEIGHTS = new Float32Array(RW*RH*16);
-const probe = document.createElement('canvas').getContext('2d');
-const INSIDE = new Uint8Array(RW*RH);
-for (let y=0;y<RH;y++) for (let x=0;x<RW;x++){ const i=y*RW+x, fx=x/SCALE, fy=y/SCALE;
-  INSIDE[i] = probe.isPointInPath(OUTLINE, fx, fy) ? 1 : 0; if (!INSIDE[i]) continue;
-  let sum=0; const base=i*16;
-  for (let k=0;k<16;k++){ const [px,py]=POS[PADS[k]]; const d2=(fx-px)*(fx-px)+(fy-py)*(fy-py); const w=1/(d2*d2/400+1); WEIGHTS[base+k]=w; sum+=w; }
-  for (let k=0;k<16;k++) WEIGHTS[base+k]/=sum; }
+const SCALE = 2, RW = W*SCALE, RH = H*SCALE;
 const ctxs = {}, imgs = {}, tmp = document.createElement('canvas'); tmp.width=RW; tmp.height=RH;
-for (const side of 'LR'){ ctxs[side]=$('f'+side).getContext('2d'); imgs[side]=ctxs[side].createImageData(RW,RH); }
+const tctx = tmp.getContext('2d');
+let OUTLINE = null, INSIDE = null, WEIGHTS = null, hmReady = false;
+function hmFail(msg){ hmReady=false; const el=$('hmerr'); if (el){ el.textContent='heatmap error: '+msg; el.style.display='block'; } }
+function buildOutline(ctx){            // draws the insole outline into ctx (Path2D if available, manual path otherwise)
+  if (OUTLINE){ return OUTLINE; }
+  try { OUTLINE = new Path2D(OUTLINE_D); return OUTLINE; } catch(e){ return null; }
+}
+function traceOutline(ctx){            // manual fallback for engines without Path2D
+  ctx.beginPath(); ctx.moveTo(44,3);
+  ctx.bezierCurveTo(66,3,84,14,90,38); ctx.bezierCurveTo(96,62,94,92,90,120); ctx.bezierCurveTo(87,142,84,160,82,178);
+  ctx.bezierCurveTo(80,200,72,227,50,227); ctx.bezierCurveTo(28,227,18,208,16,186); ctx.bezierCurveTo(14,166,20,142,20,120);
+  ctx.bezierCurveTo(20,96,6,72,10,46); ctx.bezierCurveTo(14,20,26,3,44,3); ctx.closePath();
+}
+function strokeOutline(ctx){ const p=buildOutline(ctx); if (p) ctx.stroke(p); else { traceOutline(ctx); ctx.stroke(); } }
+function fillOutline(ctx){ const p=buildOutline(ctx); if (p) ctx.fill(p); else { traceOutline(ctx); ctx.fill(); } }
+try {
+  for (const side of 'LR'){ const c=$('f'+side); c.width=RW; c.height=RH; ctxs[side]=c.getContext('2d'); }
+  // 1) inside mask by rasterising the outline
+  tctx.save(); tctx.setTransform(SCALE,0,0,SCALE,0,0); tctx.clearRect(0,0,W,H); tctx.fillStyle='#000'; fillOutline(tctx); tctx.restore();
+  const mask = tctx.getImageData(0,0,RW,RH).data;
+  INSIDE = new Uint8Array(RW*RH);
+  let nIn=0; for (let i=0;i<RW*RH;i++){ INSIDE[i] = mask[i*4+3]>127 ? 1 : 0; nIn+=INSIDE[i]; }
+  tctx.clearRect(0,0,RW,RH);
+  if (nIn < 100) throw new Error('outline mask empty');
+  // 2) inverse-distance weights for the pixels inside
+  WEIGHTS = new Float32Array(RW*RH*16);
+  for (let y=0;y<RH;y++) for (let x=0;x<RW;x++){ const i=y*RW+x; if (!INSIDE[i]) continue; const fx=x/SCALE, fy=y/SCALE;
+    let sum=0; const base=i*16;
+    for (let k=0;k<16;k++){ const [px,py]=POS[PADS[k]]; const d2=(fx-px)*(fx-px)+(fy-py)*(fy-py); const w=1/(d2*d2/400+1); WEIGHTS[base+k]=w; sum+=w; }
+    for (let k=0;k<16;k++) WEIGHTS[base+k]/=sum; }
+  for (const side of 'LR') imgs[side]=tctx.createImageData(RW,RH);   // made on tmp's context, used on tmp's context
+  hmReady = true;
+} catch(e){ hmFail(e && e.message ? e.message : String(e)); }
 function drawFoot(side){
-  const f=feet[side], ctx=ctxs[side], img=imgs[side], d=img.data;
+  const f=feet[side], ctx=ctxs[side]; if (!ctx) return;
   const v = PADS.map(p => Math.max(0, f.pads[p]-f.tare[p]));
-  for (let i=0;i<RW*RH;i++){ if (!INSIDE[i]){ d[i*4+3]=0; continue; } let s=0; const base=i*16; for (let k=0;k<16;k++) s += WEIGHTS[base+k]*v[k];
-    const t = Math.min(255, s/FULL*255|0); d[i*4]=LUT[t*3]; d[i*4+1]=LUT[t*3+1]; d[i*4+2]=LUT[t*3+2]; d[i*4+3]=255; }
-  tmp.getContext('2d').putImageData(img,0,0);
   ctx.clearRect(0,0,RW,RH); ctx.save();
   if (side==='L'){ ctx.translate(RW,0); ctx.scale(-1,1); }
-  ctx.drawImage(tmp,0,0);
-  ctx.scale(SCALE,SCALE); ctx.lineWidth=0.8; ctx.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--fg').trim()||'#888'; ctx.stroke(OUTLINE);
+  if (hmReady){
+    const img=imgs[side], d=img.data;
+    for (let i=0;i<RW*RH;i++){ if (!INSIDE[i]){ d[i*4+3]=0; continue; } let s=0; const base=i*16; for (let k=0;k<16;k++) s += WEIGHTS[base+k]*v[k];
+      const t = Math.min(255, s/FULL*255|0); d[i*4]=LUT[t*3]; d[i*4+1]=LUT[t*3+1]; d[i*4+2]=LUT[t*3+2]; d[i*4+3]=255; }
+    tctx.putImageData(img,0,0);
+    ctx.drawImage(tmp,0,0);
+  } else {
+    // fallback: 16 coloured pads so the display is still useful if the smooth map could not be built
+    ctx.scale(SCALE,SCALE);
+    for (let k=0;k<16;k++){ const [px,py]=POS[PADS[k]]; const t=Math.min(255, v[k]/FULL*255|0);
+      ctx.fillStyle=`rgb(${LUT[t*3]},${LUT[t*3+1]},${LUT[t*3+2]})`; ctx.beginPath(); ctx.arc(px,py,9,0,Math.PI*2); ctx.fill(); }
+    ctx.scale(1/SCALE,1/SCALE);
+  }
+  ctx.scale(SCALE,SCALE); ctx.lineWidth=0.8; ctx.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--fg').trim()||'#888'; strokeOutline(ctx);
   ctx.restore();
 }
 
