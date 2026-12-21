@@ -85,7 +85,7 @@
   <label class="opt"><input type="checkbox" id="sim"> simulate other foot</label>
   <button id="rec" class="rec opt">● Record</button>
   <label class="opt">Fence ±<span id="fv">10</span>% <input type="range" id="fence" min="2" max="40" value="10"></label>
-  <label class="opt">Smooth <input type="range" id="smooth" min="1" max="30" value="8"></label>
+  <label class="opt">Smooth <input type="range" id="smooth" min="1" max="30" value="5"></label>
   <label class="opt"><input type="checkbox" id="beep" checked> beep</label>
   <label class="opt"><input type="checkbox" id="dark"> dark</label>
   <span id="status" style="margin-left:auto;color:var(--mute);font-size:14px">not connected</span>
@@ -141,7 +141,7 @@ document.getElementById('cR').onclick = () => connect('R').catch(e=>alert(e));
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
-const BUILD = 14;
+const BUILD = 15;
 window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
 let smoothed = 0, inFence = true, recording=false, log=[];
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
@@ -277,7 +277,7 @@ function tick(){
   const lm = mean(feet.L), rm = mean(feet.R), tot = lm+rm;
   // -1 all left, +1 all right. Dividing by max(tot, FLOOR) instead of gating at a threshold means the
   // needle eases out of centre as load builds and eases back as it fades, with no snap at a cut-off.
-  const FLOOR = 400, DEADBAND = 0.015;
+  const FLOOR = 100, DEADBAND = 0.015;   // FLOOR: total load at which the needle reaches full scale; above it, pure L/R ratio
   const oneFoot = (!!feet.L.dev !== !!feet.R.dev) && !$('sim').checked;
   let bal = (rm-lm)/Math.max(tot, FLOOR);
   if (Math.abs(bal) < DEADBAND) bal = 0;                   // deadband: tiny imbalances read as centred
