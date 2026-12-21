@@ -5,7 +5,7 @@ A pair of pressure-sensing insoles for rowing. They stream foot pressure to your
 <p align="center">
   <img src="row_sole_exploded.gif" alt="Exploded view of the Row-Sole electronics box: lid, logo, gasket, tray, sensor board, ESP32, battery, multiplexer, switch and USB-C cap" width="720">
   <br>
-  <sub>What's inside one foot's box. <a href="row_sole_exploded.mp4">Full-resolution MP4</a>.</sub>
+  <sub>What's inside one foot's box. <a href="https://jmansub4.github.io/row-sole/row_sole_exploded.mp4">Full-resolution MP4</a>.</sub>
 </p>
 
 ## Background
