@@ -270,7 +270,10 @@ function tick(){
   if ($('sim').checked){ const src = feet.L.dev?'L':'R', dst = src==='L'?'R':'L';
     for(let p=1;p<=16;p++) feet[dst].pads[p] = feet[src].pads[p]*(0.9+0.2*Math.sin(performance.now()/700)); feet[dst].n = feet[src].n; }
   const lm = mean(feet.L), rm = mean(feet.R), tot = lm+rm;
-  const bal = tot > 60 ? (rm-lm)/tot : 0;               // -1 all left, +1 all right; dead below noise floor
+  // -1 all left, +1 all right. Dividing by max(tot, FLOOR) instead of gating at a threshold means the
+  // needle eases out of centre as load builds and eases back as it fades, with no snap at a cut-off.
+  const FLOOR = 400;
+  const bal = (rm-lm)/Math.max(tot, FLOOR);
   const k = 1/+$('smooth').value; smoothed += (bal-smoothed)*k;
   const fence = +$('fence').value;
   drawGauge(smoothed, fence);
@@ -281,7 +284,8 @@ function tick(){
   if (!inFence && frames%15===0) tone(smoothed>0?880:440);
   if (frames%2===0) for (const side of 'LR') drawFoot(side);
   if (++frames%30===0){ const now=performance.now(); $('hz').textContent = (feet.L.n+feet.R.n)/((now-lastHz)/1000)/( (feet.L.dev?1:0)+(feet.R.dev?1:0) || 1 ) | 0; feet.L.n=feet.R.n=0; lastHz=now; }
-  $('status').textContent = (feet.L.dev?'L ':'')+(feet.R.dev?'R ':'')+(feet.L.dev||feet.R.dev?'connected':'not connected')+(recording?' · REC '+log.length:'');
+  const oneFoot = (!!feet.L.dev !== !!feet.R.dev) && !$('sim').checked;
+  $('status').textContent = (feet.L.dev?'L ':'')+(feet.R.dev?'R ':'')+(feet.L.dev||feet.R.dev?'connected':'not connected')+(oneFoot?' · one foot only: balance not meaningful':'')+(recording?' · REC '+log.length:'');
   requestAnimationFrame(tick);
 }
 drawGauge(0,10); tick();
