@@ -142,7 +142,7 @@ document.getElementById('cR').onclick = () => connect('R').catch(e=>alert(e));
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
-const BUILD = 12;
+const BUILD = 13;
 window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
 let smoothed = 0, inFence = true, recording=false, log=[];
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
@@ -250,7 +250,7 @@ for (const side of 'LR'){
     </defs>
     <g transform="${mirror}">
       <g clip-path="url(#clip${side})">
-        <g filter="url(#heat${side})">
+        <g id="heatg${side}" filter="url(#heat${side})">
           <rect x="-20" y="-20" width="140" height="270" fill="#000"/>
           ${PADS.map(p => `<circle id="pad${side}${p}" cx="${POS[p][0]}" cy="${POS[p][1]}" r="${PAD_R}" fill="#fff" fill-opacity="0"/>`).join('')}
         </g>
@@ -259,10 +259,15 @@ for (const side of 'LR'){
     </g>`;
   dots[side] = PADS.map(p => $('pad'+side+p));
 }
+let flip = 0;
 function drawFoot(side){
   const f = feet[side], d = dots[side];
   for (let k=0;k<16;k++){ const v = Math.max(0, f.pads[PADS[k]]-f.tare[PADS[k]]) / FULL;
     d[k].setAttribute('fill-opacity', (v>1?1:v).toFixed(3)); }
+  // WebKit repaints only each changed circle's box through the blur filter, leaving stale halos.
+  // Nudging the whole filtered group by a sub-pixel amount every frame forces it to re-run the filter over the full area.
+  flip ^= 1;
+  $('heatg'+side).setAttribute('transform', flip ? 'translate(0.001 0)' : 'translate(0 0)');
 }
 
 // ---------- main loop ----------
@@ -275,7 +280,7 @@ function tick(){
   // needle eases out of centre as load builds and eases back as it fades, with no snap at a cut-off.
   const FLOOR = 400, DEADBAND = 0.015;
   const oneFoot = (!!feet.L.dev !== !!feet.R.dev) && !$('sim').checked;
-  let bal = oneFoot ? 0 : (rm-lm)/Math.max(tot, FLOOR);   // one foot only: ratio undefined -> hold centre
+  let bal = (rm-lm)/Math.max(tot, FLOOR);
   if (Math.abs(bal) < DEADBAND) bal = 0;                   // deadband: tiny imbalances read as centred
   const k = 1/+$('smooth').value; smoothed += (bal-smoothed)*k;
   const fence = +$('fence').value;
@@ -283,8 +288,8 @@ function tick(){
   $('bal').textContent = (smoothed*100).toFixed(0).replace(/^(-?)/, (m,s)=>s||'+') + '%';
   $('lm').textContent = lm.toFixed(0); $('rm').textContent = rm.toFixed(0);
   const out = Math.abs(smoothed)*100 > fence/2, back = Math.abs(smoothed)*100 < fence/2 - 2;
-  if (inFence && out){ inFence=false; tone(smoothed>0?880:440); } else if (!inFence && back) inFence=true;
-  if (!inFence && frames%15===0) tone(smoothed>0?880:440);
+  if (inFence && out){ inFence=false; if (!oneFoot) tone(smoothed>0?880:440); } else if (!inFence && back) inFence=true;
+  if (!inFence && !oneFoot && frames%15===0) tone(smoothed>0?880:440);
   if (frames%2===0) for (const side of 'LR') drawFoot(side);
   if (++frames%30===0){ const now=performance.now(); $('hz').textContent = (feet.L.n+feet.R.n)/((now-lastHz)/1000)/( (feet.L.dev?1:0)+(feet.R.dev?1:0) || 1 ) | 0; feet.L.n=feet.R.n=0; lastHz=now; }
   $('status').textContent = 'v'+BUILD+' · '+ (feet.L.dev?'L ':'')+(feet.R.dev?'R ':'')+(feet.L.dev||feet.R.dev?'connected':'not connected')+(oneFoot?' · one foot only: balance not meaningful':'')+(recording?' · REC '+log.length:'');
