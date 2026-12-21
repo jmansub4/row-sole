@@ -21,7 +21,8 @@
   .big { font-size:48px; font-weight:700; text-align:center; font-variant-numeric:tabular-nums; }
   .row { display:flex; gap:16px; justify-content:space-around; font-size:14px; color:var(--mute); }
   .feet { display:flex; gap:12px; justify-content:center; }
-  .feet svg { width:220px; height:auto; display:block; }
+  .feet svg { width:min(220px, 44vw); height:auto; display:block; }
+  .card { min-width:0; }
   .legend { display:flex; align-items:center; gap:8px; justify-content:center; font-size:12px; color:var(--mute); margin-top:8px; }
   .legend .bar { width:200px; height:10px; border-radius:5px; background:linear-gradient(90deg,#1a1a4d,#2b5bd6,#20c6b4,#f6e626,#ff8c1a,#e3001b); }
   input[type=range] { width:160px; }
@@ -30,15 +31,43 @@
   .seg button { border:0; border-radius:0; padding:8px 12px; }
   .seg button.on { background:var(--accent); color:#fff; }
   .top.compact .opt { display:none; }
-  /* focus mode: one card, scaled to fill the screen height */
-  main.focus { grid-template-columns:1fr; padding:8px; gap:0; height:calc(100dvh - var(--toph,60px)); box-sizing:border-box; }
-  main.focus .card { display:flex; flex-direction:column; align-items:center; min-height:0; }
+  /* focus mode (portrait, one card) */
+  main.focus { grid-template-columns:1fr; }
   main.focus .card.hide { display:none; }
-  main.focus #gauge { height:calc(100dvh - var(--toph,60px) - 150px); width:auto; max-width:100%; }
-  main.focus .big { font-size:min(48px, 9dvh); }
-  main.focus .feet svg { height:calc(100dvh - var(--toph,60px) - 110px); width:auto; }
-  main.focus .feet { gap:min(12px, 3dvw); }
-  main.focus .legend { margin-top:4px; }
+  main.focus #gauge { max-height:60dvh; width:auto; max-width:100%; margin:auto; }
+  main.focus .feet svg { height:min(70dvh, 44vw * 230 / 100); width:auto; }
+  /* full-screen mode: toolbar gone, cards laid out to fill the whole screen */
+  body.fs { overflow:hidden; }
+  body.fs .top { display:none; }
+  body.fs main { display:flex; flex-direction:row; align-items:center; justify-content:center; gap:3vw; padding:0; height:100dvh; width:100vw; max-width:none; box-sizing:border-box; }
+  body.fs .card { background:none; padding:0; border-radius:0; display:flex; flex-direction:row; align-items:center; justify-content:center; gap:2vw; }
+  body.fs .card.hide, body.fs h2, body.fs .legend, body.fs #hmerr { display:none; }
+  body.fs #gauge { height:min(94dvh, 52vw); width:auto; }
+  body.fs .nums { display:flex; flex-direction:column; align-items:center; gap:1dvh; }
+  body.fs .big { font-size:min(16dvh, 12vw); line-height:1; }
+  body.fs .row { flex-direction:column; gap:2px; font-size:min(4dvh, 16px); }
+  body.fs .feet { gap:2vw; }
+  body.fs .feet svg { height:calc(96dvh - 22px); width:auto; }
+  body.fs .feet div div { font-size:min(3.5dvh, 14px); }
+  /* both cards side by side in full-screen landscape */
+  body.fs.both #cardBal { flex-direction:column; gap:0; }
+  body.fs.both #gauge { height:min(78dvh, 30vw); }
+  body.fs.both .big { font-size:min(10dvh, 7vw); }
+  body.fs.both .row { flex-direction:row; gap:12px; font-size:min(3.5dvh, 14px); }
+  body.fs.both .feet svg { height:min(calc(96dvh - 22px), 46vw); }
+  /* full-screen in portrait: stack instead */
+  @media (orientation:portrait){
+    body.fs main { flex-direction:column; gap:2dvh; }
+    body.fs .card { flex-direction:column; }
+    body.fs #gauge { height:auto; width:min(96vw, 60dvh * 400 / 230); }
+    body.fs .feet svg { height:min(80dvh, 44vw * 230 / 100); }
+    body.fs.both #gauge { width:min(90vw, 40dvh * 400 / 230); }
+    body.fs.both .feet svg { height:min(42dvh, 44vw * 230 / 100); }
+  }
+  #fsbar { display:none; position:fixed; top:6px; left:6px; z-index:9; gap:4px; opacity:.55; }
+  #fsbar:hover, #fsbar:active { opacity:1; }
+  body.fs #fsbar { display:flex; }
+  #fsbar button { padding:4px 9px; font-size:13px; }
   .logo.dk { display:none; }
   [data-theme="dark"] .logo.lt { display:none; }
   [data-theme="dark"] .logo.dk { display:block; }
@@ -52,6 +81,7 @@
   <button id="cR">Connect RIGHT</button>
   <span class="seg" id="views"><button data-view="both" class="on">Both</button><button data-view="bal">Balance</button><button data-view="heat">Heatmap</button></span>
   <button id="tare">Tare</button>
+  <button id="fsb" title="full screen">⛶</button>
   <button id="more" title="show/hide settings">⋯</button>
   <label class="opt"><input type="checkbox" id="sim"> simulate other foot</label>
   <button id="rec" class="rec opt">● Record</button>
@@ -61,12 +91,13 @@
   <label class="opt"><input type="checkbox" id="dark"> dark</label>
   <span id="status" style="margin-left:auto;color:var(--mute);font-size:14px">not connected</span>
 </div>
+<div id="fsbar"><span class="seg"><button data-view="both">Both</button><button data-view="bal">Bal</button><button data-view="heat">Heat</button></span><button id="fsx">✕</button></div>
 <main id="main">
   <div class="card" id="cardBal">
     <h2>Balance</h2>
     <svg viewBox="0 0 400 230" id="gauge"></svg>
-    <div class="big" id="bal">—</div>
-    <div class="row"><span>L mean <b id="lm">—</b></span><span>R mean <b id="rm">—</b></span><span>rate <b id="hz">—</b> Hz</span></div>
+    <div class="nums"><div class="big" id="bal">—</div>
+    <div class="row"><span>L mean <b id="lm">—</b></span><span>R mean <b id="rm">—</b></span><span>rate <b id="hz">—</b> Hz</span></div></div>
   </div>
   <div class="card" id="cardHeat">
     <h2>Heatmap</h2>
@@ -128,29 +159,37 @@ $('fence').oninput = e => $('fv').textContent = e.target.value;
 $('dark').onchange = e => document.documentElement.dataset.theme = e.target.checked ? 'dark' : '';
 
 // ---------- layout / view ----------
-let view = 'both', lastSingle = 'bal';
+let view = 'both';
 function setView(v){
-  view = v; if (v!=='both') lastSingle = v;
+  view = v;
   $('main').classList.toggle('focus', v!=='both');
+  document.body.classList.toggle('both', v==='both');
   $('cardBal').classList.toggle('hide', v==='heat');
   $('cardHeat').classList.toggle('hide', v==='bal');
-  for (const b of $('views').children) b.classList.toggle('on', b.dataset.view===v);
+  for (const b of document.querySelectorAll('[data-view]')) b.classList.toggle('on', b.dataset.view===v);
   try { localStorage.setItem('rs_view', v); } catch(e){}
 }
-$('views').onclick = e => { const b = e.target.closest('button'); if (b) setView(b.dataset.view); };
+document.body.addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+let fsManual = null;                       // user override for the current orientation: true/false, null = automatic
+function setFS(on){
+  document.body.classList.toggle('fs', on);
+  if (on && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+  if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(()=>{});
+}
+$('fsb').onclick = () => { fsManual = true; setFS(true); };
+$('fsx').onclick = () => { fsManual = false; setFS(false); };
 $('more').onclick = () => { const c = document.querySelector('.top').classList.toggle('compact'); try{ localStorage.setItem('rs_compact', c?'1':''); }catch(e){} };
-// keep --toph equal to the toolbar height so the focused card fills the rest of the screen
-new ResizeObserver(() => document.documentElement.style.setProperty('--toph', document.querySelector('.top').offsetHeight+'px')).observe(document.querySelector('.top'));
-// phone turned sideways: not enough height for both cards, so auto-focus one; back upright: show both
-let shortScreen = null;
+// phone turned sideways -> full screen automatically; upright -> normal page (unless the user overrode it)
+let landscape = null;
 function onResize(){
-  const short = window.innerHeight < 520 && window.innerWidth > window.innerHeight;
-  if (short === shortScreen) return; shortScreen = short;
-  if (short){ if (view==='both') setView(lastSingle); document.querySelector('.top').classList.add('compact'); }
-  else { setView('both'); let c=''; try{ c = localStorage.getItem('rs_compact'); }catch(e){} document.querySelector('.top').classList.toggle('compact', !!c); }
+  const land = window.innerWidth > window.innerHeight && window.innerHeight < 600;
+  if (land === landscape) return;
+  landscape = land; fsManual = null;
+  setFS(land);
 }
 window.addEventListener('resize', onResize);
-try { const c = localStorage.getItem('rs_compact'); if (c) document.querySelector('.top').classList.add('compact'); } catch(e){}
+try { if (localStorage.getItem('rs_compact')) document.querySelector('.top').classList.add('compact'); } catch(e){}
+try { const v = localStorage.getItem('rs_view'); if (v) setView(v); else setView('both'); } catch(e){ setView('both'); }
 onResize();
 
 // ---------- audio ----------
