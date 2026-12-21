@@ -26,6 +26,19 @@
   .legend .bar { width:200px; height:10px; border-radius:5px; background:linear-gradient(90deg,#1a1a4d,#2b5bd6,#20c6b4,#f6e626,#ff8c1a,#e3001b); }
   input[type=range] { width:160px; }
   .logo { height:26px; display:block; margin-right:8px; }
+  .seg { display:inline-flex; border:1px solid var(--mute); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; padding:8px 12px; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .top.compact .opt { display:none; }
+  /* focus mode: one card, scaled to fill the screen height */
+  main.focus { grid-template-columns:1fr; padding:8px; gap:0; height:calc(100dvh - var(--toph,60px)); box-sizing:border-box; }
+  main.focus .card { display:flex; flex-direction:column; align-items:center; min-height:0; }
+  main.focus .card.hide { display:none; }
+  main.focus #gauge { height:calc(100dvh - var(--toph,60px) - 150px); width:auto; max-width:100%; }
+  main.focus .big { font-size:min(48px, 9dvh); }
+  main.focus .feet svg { height:calc(100dvh - var(--toph,60px) - 110px); width:auto; }
+  main.focus .feet { gap:min(12px, 3dvw); }
+  main.focus .legend { margin-top:4px; }
   .logo.dk { display:none; }
   [data-theme="dark"] .logo.lt { display:none; }
   [data-theme="dark"] .logo.dk { display:block; }
@@ -37,23 +50,25 @@
   <img class="logo dk" src="row_sole_white_transparent.svg" alt="ROW-SOLE">
   <button id="cL">Connect LEFT</button>
   <button id="cR">Connect RIGHT</button>
-  <label><input type="checkbox" id="sim"> simulate other foot</label>
+  <span class="seg" id="views"><button data-view="both" class="on">Both</button><button data-view="bal">Balance</button><button data-view="heat">Heatmap</button></span>
   <button id="tare">Tare</button>
-  <button id="rec" class="rec">● Record</button>
-  <label>Fence ±<span id="fv">10</span>% <input type="range" id="fence" min="2" max="40" value="10"></label>
-  <label>Smooth <input type="range" id="smooth" min="1" max="30" value="8"></label>
-  <label><input type="checkbox" id="beep" checked> beep</label>
-  <label><input type="checkbox" id="dark"> dark</label>
+  <button id="more" title="show/hide settings">⋯</button>
+  <label class="opt"><input type="checkbox" id="sim"> simulate other foot</label>
+  <button id="rec" class="rec opt">● Record</button>
+  <label class="opt">Fence ±<span id="fv">10</span>% <input type="range" id="fence" min="2" max="40" value="10"></label>
+  <label class="opt">Smooth <input type="range" id="smooth" min="1" max="30" value="8"></label>
+  <label class="opt"><input type="checkbox" id="beep" checked> beep</label>
+  <label class="opt"><input type="checkbox" id="dark"> dark</label>
   <span id="status" style="margin-left:auto;color:var(--mute);font-size:14px">not connected</span>
 </div>
-<main>
-  <div class="card">
+<main id="main">
+  <div class="card" id="cardBal">
     <h2>Balance</h2>
     <svg viewBox="0 0 400 230" id="gauge"></svg>
     <div class="big" id="bal">—</div>
     <div class="row"><span>L mean <b id="lm">—</b></span><span>R mean <b id="rm">—</b></span><span>rate <b id="hz">—</b> Hz</span></div>
   </div>
-  <div class="card">
+  <div class="card" id="cardHeat">
     <h2>Heatmap</h2>
     <div class="feet">
       <div><svg id="fL" viewBox="0 0 100 230"></svg><div style="text-align:center;color:var(--mute)">LEFT</div></div>
@@ -111,6 +126,32 @@ $('rec').onclick = () => {
 };
 $('fence').oninput = e => $('fv').textContent = e.target.value;
 $('dark').onchange = e => document.documentElement.dataset.theme = e.target.checked ? 'dark' : '';
+
+// ---------- layout / view ----------
+let view = 'both', lastSingle = 'bal';
+function setView(v){
+  view = v; if (v!=='both') lastSingle = v;
+  $('main').classList.toggle('focus', v!=='both');
+  $('cardBal').classList.toggle('hide', v==='heat');
+  $('cardHeat').classList.toggle('hide', v==='bal');
+  for (const b of $('views').children) b.classList.toggle('on', b.dataset.view===v);
+  try { localStorage.setItem('rs_view', v); } catch(e){}
+}
+$('views').onclick = e => { const b = e.target.closest('button'); if (b) setView(b.dataset.view); };
+$('more').onclick = () => { const c = document.querySelector('.top').classList.toggle('compact'); try{ localStorage.setItem('rs_compact', c?'1':''); }catch(e){} };
+// keep --toph equal to the toolbar height so the focused card fills the rest of the screen
+new ResizeObserver(() => document.documentElement.style.setProperty('--toph', document.querySelector('.top').offsetHeight+'px')).observe(document.querySelector('.top'));
+// phone turned sideways: not enough height for both cards, so auto-focus one; back upright: show both
+let shortScreen = null;
+function onResize(){
+  const short = window.innerHeight < 520 && window.innerWidth > window.innerHeight;
+  if (short === shortScreen) return; shortScreen = short;
+  if (short){ if (view==='both') setView(lastSingle); document.querySelector('.top').classList.add('compact'); }
+  else { setView('both'); let c=''; try{ c = localStorage.getItem('rs_compact'); }catch(e){} document.querySelector('.top').classList.toggle('compact', !!c); }
+}
+window.addEventListener('resize', onResize);
+try { const c = localStorage.getItem('rs_compact'); if (c) document.querySelector('.top').classList.add('compact'); } catch(e){}
+onResize();
 
 // ---------- audio ----------
 let ac;
