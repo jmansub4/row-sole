@@ -18,7 +18,7 @@
   .card { background:var(--panel); border-radius:12px; padding:16px; }
   h2 { margin:0 0 8px; font-size:14px; color:var(--mute); text-transform:uppercase; letter-spacing:.06em; }
   svg { width:100%; height:auto; display:block; }
-  .big { font-size:48px; font-weight:700; text-align:center; font-variant-numeric:tabular-nums; }
+  .big { font-size:48px; font-weight:700; text-align:center; font-variant-numeric:tabular-nums; min-width:5ch; }
   .row { display:flex; gap:16px; justify-content:space-around; font-size:14px; color:var(--mute); }
   .feet { display:flex; gap:12px; justify-content:center; }
   .feet svg { width:min(220px, 44vw); height:auto; display:block; }
@@ -40,17 +40,16 @@
   body.fs { overflow:hidden; }
   body.fs .top { display:none; }
   body.fs main { display:flex; flex-direction:row; align-items:center; justify-content:center; gap:3vw; padding:0; height:100dvh; width:100vw; max-width:none; box-sizing:border-box; }
-  body.fs .card { background:none; padding:0; border-radius:0; display:flex; flex-direction:row; align-items:center; justify-content:center; gap:2vw; }
+  body.fs .card { background:none; padding:0; border-radius:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1dvh; }
   body.fs .card.hide, body.fs h2, body.fs .legend, body.fs #hmerr { display:none; }
-  body.fs #gauge { height:min(94dvh, 52vw); width:auto; }
-  body.fs .nums { display:flex; flex-direction:column; align-items:center; gap:1dvh; }
-  body.fs .big { font-size:min(16dvh, 12vw); line-height:1; }
-  body.fs .row { flex-direction:column; gap:2px; font-size:min(4dvh, 16px); }
+  body.fs #gauge { height:min(62dvh, 52vw); width:auto; }
+  body.fs .nums { display:flex; flex-direction:column; align-items:center; gap:0; }
+  body.fs .big { font-size:min(18dvh, 12vw); line-height:1; }
+  body.fs .row { flex-direction:row; gap:16px; font-size:min(4dvh, 16px); }
   body.fs .feet { gap:2vw; }
   body.fs .feet svg { height:calc(96dvh - 22px); width:auto; }
   body.fs .feet div div { font-size:min(3.5dvh, 14px); }
   /* both cards side by side in full-screen landscape */
-  body.fs.both #cardBal { flex-direction:column; gap:0; }
   body.fs.both #gauge { height:min(78dvh, 30vw); }
   body.fs.both .big { font-size:min(10dvh, 7vw); }
   body.fs.both .row { flex-direction:row; gap:12px; font-size:min(3.5dvh, 14px); }
@@ -142,7 +141,7 @@ document.getElementById('cR').onclick = () => connect('R').catch(e=>alert(e));
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
-const BUILD = 13;
+const BUILD = 14;
 window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
 let smoothed = 0, inFence = true, recording=false, log=[];
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
