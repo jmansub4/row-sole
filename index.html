@@ -59,7 +59,6 @@
       <div><svg id="fL" viewBox="0 0 100 230"></svg><div style="text-align:center;color:var(--mute)">LEFT</div></div>
       <div><svg id="fR" viewBox="0 0 100 230"></svg><div style="text-align:center;color:var(--mute)">RIGHT</div></div>
     </div>
-    <div id="dbg" style="font:11px monospace;color:var(--mute);text-align:center;margin-top:6px;word-break:break-all"></div>
     <div id="hmerr" style="display:none;color:var(--red);font-size:12px;text-align:center;margin-top:6px"></div>
     <div class="legend">0 <div class="bar"></div> 3000 &nbsp; <label>scale <input type="range" id="full" min="500" max="4095" value="3000" style="width:100px"></label></div>
   </div>
@@ -201,7 +200,6 @@ function tick(){
   if (inFence && out){ inFence=false; tone(smoothed>0?880:440); } else if (!inFence && back) inFence=true;
   if (!inFence && frames%15===0) tone(smoothed>0?880:440);
   if (frames%2===0) for (const side of 'LR') drawFoot(side);
-  if (frames%15===0){ $('dbg').textContent = ['L','R'].filter(s=>feet[s].dev).map(s => s+': '+(feet[s].len||0)+'B'+(feet[s].short?' short×'+feet[s].short:'')+' ['+feet[s].pads.slice(1).map(v=>v-0).join(' ')+']').join('  ') + (hmReady?'':'  (pad fallback)'); }
   if (++frames%30===0){ const now=performance.now(); $('hz').textContent = (feet.L.n+feet.R.n)/((now-lastHz)/1000)/( (feet.L.dev?1:0)+(feet.R.dev?1:0) || 1 ) | 0; feet.L.n=feet.R.n=0; lastHz=now; }
   $('status').textContent = (feet.L.dev?'L ':'')+(feet.R.dev?'R ':'')+(feet.L.dev||feet.R.dev?'connected':'not connected')+(recording?' · REC '+log.length:'');
   requestAnimationFrame(tick);
