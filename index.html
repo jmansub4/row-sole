@@ -142,6 +142,7 @@ document.getElementById('cR').onclick = () => connect('R').catch(e=>alert(e));
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
+const BUILD = 12;
 window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
 let smoothed = 0, inFence = true, recording=false, log=[];
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
@@ -272,8 +273,10 @@ function tick(){
   const lm = mean(feet.L), rm = mean(feet.R), tot = lm+rm;
   // -1 all left, +1 all right. Dividing by max(tot, FLOOR) instead of gating at a threshold means the
   // needle eases out of centre as load builds and eases back as it fades, with no snap at a cut-off.
-  const FLOOR = 400;
-  const bal = (rm-lm)/Math.max(tot, FLOOR);
+  const FLOOR = 400, DEADBAND = 0.015;
+  const oneFoot = (!!feet.L.dev !== !!feet.R.dev) && !$('sim').checked;
+  let bal = oneFoot ? 0 : (rm-lm)/Math.max(tot, FLOOR);   // one foot only: ratio undefined -> hold centre
+  if (Math.abs(bal) < DEADBAND) bal = 0;                   // deadband: tiny imbalances read as centred
   const k = 1/+$('smooth').value; smoothed += (bal-smoothed)*k;
   const fence = +$('fence').value;
   drawGauge(smoothed, fence);
@@ -284,8 +287,7 @@ function tick(){
   if (!inFence && frames%15===0) tone(smoothed>0?880:440);
   if (frames%2===0) for (const side of 'LR') drawFoot(side);
   if (++frames%30===0){ const now=performance.now(); $('hz').textContent = (feet.L.n+feet.R.n)/((now-lastHz)/1000)/( (feet.L.dev?1:0)+(feet.R.dev?1:0) || 1 ) | 0; feet.L.n=feet.R.n=0; lastHz=now; }
-  const oneFoot = (!!feet.L.dev !== !!feet.R.dev) && !$('sim').checked;
-  $('status').textContent = (feet.L.dev?'L ':'')+(feet.R.dev?'R ':'')+(feet.L.dev||feet.R.dev?'connected':'not connected')+(oneFoot?' · one foot only: balance not meaningful':'')+(recording?' · REC '+log.length:'');
+  $('status').textContent = 'v'+BUILD+' · '+ (feet.L.dev?'L ':'')+(feet.R.dev?'R ':'')+(feet.L.dev||feet.R.dev?'connected':'not connected')+(oneFoot?' · one foot only: balance not meaningful':'')+(recording?' · REC '+log.length:'');
   requestAnimationFrame(tick);
 }
 drawGauge(0,10); tick();
