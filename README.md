@@ -2,6 +2,12 @@
 
 A pair of pressure-sensing insoles for rowing. They stream foot pressure to your phone and tell you with a needle and a beep when you're loading one leg harder than the other.
 
+<p align="center">
+  <img src="row_sole_exploded.gif" alt="Exploded view of the Row-Sole electronics box: lid, logo, gasket, tray, sensor board, ESP32, battery, multiplexer, switch and USB-C cap" width="720">
+  <br>
+  <sub>What's inside one foot's box. <a href="row_sole_exploded.mp4">Full-resolution MP4</a>.</sub>
+</p>
+
 ## Background
 
 **Why I built this.** Most of the power in a rowing stroke comes from the legs, and all of it goes into the boat through the feet. If one foot is pushing harder than the other, the stroke is already lopsided before the handle moves: the boat wanders, the blades finish at different depths, and one side of your back picks up the slack. The frustrating part is that you usually can't feel a 10 or 15 percent difference, and a coach can't see it from the launch. I wanted something that would tell me, in the boat, the moment I drifted off center. Row-Sole does that with a needle on the phone and an optional beep with adjustable thresholds.
