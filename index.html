@@ -38,6 +38,10 @@
   main.focus .feet svg { height:min(70dvh, 44vw * 230 / 100); width:auto; }
   /* full-screen mode: toolbar gone, cards laid out to fill the whole screen */
   body.fs { overflow:hidden; }
+  #drop { display:none; position:fixed; left:0; right:0; top:0; z-index:99; padding:14px; text-align:center; font-weight:700; font-size:22px; color:#fff; background:#e33; }
+  body.drop #drop { display:block; animation: dropflash .5s steps(2) infinite; }
+  @keyframes dropflash { to { background:#800; } }
+  .retry { outline:2px dashed #e90; animation: dropflash 1s steps(2) infinite; }
   body.fs .top { display:none; }
   body.fs main { display:flex; flex-direction:row; align-items:center; justify-content:center; gap:3vw; padding:0; height:100dvh; width:100vw; max-width:none; box-sizing:border-box; }
   body.fs .card { background:none; padding:0; border-radius:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1dvh; }
@@ -94,7 +98,7 @@
   <button id="fsb" title="full screen">⛶</button>
   <button id="more" title="show/hide settings">⋯</button>
   <label class="opt"><input type="checkbox" id="sim"> simulate other foot</label>
-  <button id="rec" class="rec opt">● Record</button>
+  <button id="rec" class="rec opt">● Record</button><div id="drop"></div>
   <button id="save" class="opt" style="display:none">⇩ Save last CSV</button>
   <label class="opt">Fence ±<span id="fv">10</span>% <input type="range" id="fence" min="2" max="40" value="10"></label>
   <label class="opt">Smooth <input type="range" id="smooth" min="1" max="30" value="5"></label>
@@ -147,14 +151,48 @@ const feet = { L:{pads:new Array(17).fill(0), tare:new Array(17).fill(0), dev:nu
 
 async function connect(side){
   const dev = await navigator.bluetooth.requestDevice({ filters:[{name: side==='L'?'ROW_LEFT':'ROW_RIGHT'}], optionalServices:[SVC] });
+  feet[side].want = true;
+  await attach(side, dev);
+}
+async function attach(side, dev){
   const gatt = await dev.gatt.connect();
   const ch = await (await gatt.getPrimaryService(SVC)).getCharacteristic(CHR);
   ch.addEventListener('characteristicvaluechanged', e => onPacket(side, e.target.value));
   await ch.startNotifications();
-  feet[side].dev = dev;
-  document.getElementById('c'+side).classList.add('on');
-  dev.addEventListener('gattserverdisconnected', () => { feet[side].dev=null; document.getElementById('c'+side).classList.remove('on'); });
+  feet[side].dev = dev; feet[side].t = performance.now(); feet[side].retry = 0;
+  document.getElementById('c'+side).classList.add('on'); document.getElementById('c'+side).classList.remove('retry');
+  if (!dev._rs_hooked){ dev._rs_hooked = true; dev.addEventListener('gattserverdisconnected', () => onDrop(side, dev)); }
+  keepAwake(true);
 }
+// Auto-reconnect: iOS drops the link when the tab is backgrounded or the box goes out of range.
+// Retry every 2 s for 2 minutes; the user can stop it by tapping the L/R button again.
+function onDrop(side, dev){
+  feet[side].dev = null; document.getElementById('c'+side).classList.remove('on');
+  if (!feet[side].want) return;
+  document.getElementById('c'+side).classList.add('retry');
+  const again = async () => {
+    if (!feet[side].want || feet[side].dev) return;
+    if (++feet[side].retry > 60){ document.getElementById('c'+side).classList.remove('retry'); return; }
+    try { await attach(side, dev); } catch(e){ setTimeout(again, 2000); }
+  };
+  setTimeout(again, 1000);
+}
+// Keep the screen on: without this iOS locks the screen, suspends the tab, and the stream is lost.
+let wakeLock = null, awakeVid = null;
+async function keepAwake(on){
+  if (on){
+    try { if (!wakeLock && 'wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', ()=>{ wakeLock=null; }); } } catch(e){}
+    if (!awakeVid){ awakeVid = document.createElement('video'); awakeVid.setAttribute('playsinline',''); awakeVid.muted = true; awakeVid.loop = true;
+      awakeVid.style.cssText='position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none';
+      awakeVid.src = 'data:video/mp4;base64,'+AWAKE_MP4; document.body.appendChild(awakeVid); }
+    awakeVid.play().catch(()=>{});
+  } else {
+    if (wakeLock){ wakeLock.release().catch(()=>{}); wakeLock = null; }
+    if (awakeVid) awakeVid.pause();
+  }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState==='visible' && (feet.L.dev||feet.R.dev||recording)) keepAwake(true); });
+const AWAKE_MP4 = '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';
 function onPacket(side, raw){
   const f = feet[side];
   // Bluefy/beacio may hand us an ArrayBuffer instead of a DataView; normalise
@@ -165,14 +203,18 @@ function onPacket(side, raw){
   f.n++; f.t = performance.now();
   if (recording) log.push([Date.now(), side, dv.getUint16(0,true), dv.getUint32(2,true), ...f.pads.slice(1)].join(','));
 }
-document.getElementById('cL').onclick = () => connect('L').catch(e=>alert(e));
-document.getElementById('cR').onclick = () => connect('R').catch(e=>alert(e));
+for (const side of 'LR') document.getElementById('c'+side).onclick = () => {
+  if (feet[side].dev || document.getElementById('c'+side).classList.contains('retry')){   // tap again = disconnect / stop retrying
+    feet[side].want = false; if (feet[side].dev) feet[side].dev.gatt.disconnect();
+    document.getElementById('c'+side).classList.remove('retry','on'); feet[side].dev=null; return; }
+  connect(side).catch(e=>alert(e));
+};
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
-const BUILD = 17;
+const BUILD = 18;
 window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
-let smoothed = 0, inFence = true, recording=false, log=[];
+let smoothed = 0, inFence = true, recording=false, log=[], gapTotal = 0, gapSince = 0;
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
 $('tare').onclick = () => { for (const s of 'LR') feet[s].tare = feet[s].pads.slice(); };
 let lastCsv = null;
@@ -193,6 +235,8 @@ async function saveCsv(){
 $('rec').onclick = () => {
   recording = !recording;
   $('rec').textContent = recording ? '■ Stop' : '● Record';
+  keepAwake(recording || !!(feet.L.dev||feet.R.dev));
+  if (recording) gapTotal = 0;
   if (!recording && log.length){
     const csv = 't_ms,foot,seq,dev_ms,'+Array.from({length:16},(_,i)=>'p'+(i+1)).join(',')+'\n'+log.join('\n')+'\n';
     lastCsv = { blob: new Blob([csv], {type:'text/csv'}), name: csvName(), rows: log.length };
@@ -342,8 +386,15 @@ function tick(){
   if (inFence && out){ inFence=false; if (!oneFoot) tone(smoothed>0?880:440); } else if (!inFence && back) inFence=true;
   if (!inFence && !oneFoot && frames%15===0) tone(smoothed>0?880:440);
   if (frames%2===0) for (const side of 'LR') drawFoot(side);
+  // Dropout alarm: a connected box that has sent nothing for 2 s while recording -> red flash + beep every second
+  { const now=performance.now(); const stale = ['L','R'].filter(k => feet[k].dev && now-feet[k].t > 2000);
+    const retrying = ['L','R'].filter(k => !feet[k].dev && $('c'+k).classList.contains('retry'));
+    const bad = recording && (stale.length || retrying.length);
+    if (bad){ if (!gapSince) gapSince = now; if (frames%30===0) tone(220); document.body.classList.add('drop');
+      $('drop').textContent = 'NO DATA '+[...stale,...retrying].join('+')+' · '+((now-gapSince)/1000).toFixed(0)+' s'+(retrying.length?' · reconnecting…':''); }
+    else { if (gapSince){ gapTotal += now-gapSince; gapSince = 0; } document.body.classList.remove('drop'); } }
   if (++frames%30===0){ const now=performance.now(); $('hz').textContent = (feet.L.n+feet.R.n)/((now-lastHz)/1000)/( (feet.L.dev?1:0)+(feet.R.dev?1:0) || 1 ) | 0; feet.L.n=feet.R.n=0; lastHz=now; }
-  $('status').textContent = 'v'+BUILD+' · '+ (feet.L.dev?'L ':'')+(feet.R.dev?'R ':'')+(feet.L.dev||feet.R.dev?'connected':'not connected')+(oneFoot?' · one foot only: balance not meaningful':'')+(recording?' · REC '+log.length:'');
+  $('status').textContent = 'v'+BUILD+' · '+ (feet.L.dev?'L ':'')+(feet.R.dev?'R ':'')+(feet.L.dev||feet.R.dev?'connected':'not connected')+(oneFoot?' · one foot only: balance not meaningful':'')+(recording?' · REC '+log.length+(gapTotal>1000?' · lost '+(gapTotal/1000).toFixed(0)+' s':''):'');
   requestAnimationFrame(tick);
 }
 drawGauge(0,10); tick();
