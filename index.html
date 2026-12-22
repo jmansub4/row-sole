@@ -84,6 +84,7 @@
   <button id="more" title="show/hide settings">⋯</button>
   <label class="opt"><input type="checkbox" id="sim"> simulate other foot</label>
   <button id="rec" class="rec opt">● Record</button>
+  <button id="save" class="opt" style="display:none">⇩ Save last CSV</button>
   <label class="opt">Fence ±<span id="fv">10</span>% <input type="range" id="fence" min="2" max="40" value="10"></label>
   <label class="opt">Smooth <input type="range" id="smooth" min="1" max="30" value="5"></label>
   <label class="opt"><input type="checkbox" id="beep" checked> beep</label>
@@ -141,20 +142,38 @@ document.getElementById('cR').onclick = () => connect('R').catch(e=>alert(e));
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
-const BUILD = 15;
+const BUILD = 16;
 window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
 let smoothed = 0, inFence = true, recording=false, log=[];
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
 $('tare').onclick = () => { for (const s of 'LR') feet[s].tare = feet[s].pads.slice(); };
+let lastCsv = null;
+function csvName(){ return 'rowsole_'+new Date().toISOString().replace(/[:T]/g,'-').slice(0,19)+'.csv'; }
+async function saveCsv(){
+  if (!lastCsv) return;
+  const file = new File([lastCsv.blob], lastCsv.name, {type:'text/csv'});
+  // iOS (Bluefy / Safari): the share sheet is the only reliable way to a file. Chrome/Android: plain download.
+  if (navigator.canShare && navigator.canShare({files:[file]})) {
+    try { await navigator.share({files:[file], title:lastCsv.name}); return; } catch(e){ if (e && e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(lastCsv.blob);
+  const a = document.createElement('a'); a.href = url; a.download = lastCsv.name; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); setTimeout(()=>{ a.remove(); URL.revokeObjectURL(url); }, 4000);
+  // last resort for browsers that ignore download=: open it so the user can "Share" from the viewer
+  setTimeout(()=>{ if (/iP(hone|ad|od)/.test(navigator.userAgent)) window.open(URL.createObjectURL(lastCsv.blob), '_blank'); }, 600);
+}
 $('rec').onclick = () => {
   recording = !recording;
   $('rec').textContent = recording ? '■ Stop' : '● Record';
   if (!recording && log.length){
-    const blob = new Blob(['t_ms,foot,seq,dev_ms,'+Array.from({length:16},(_,i)=>'p'+(i+1)).join(',')+'\n'+log.join('\n')], {type:'text/csv'});
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = 'rowbot_'+new Date().toISOString().replace(/[:T]/g,'-').slice(0,19)+'.csv'; a.click(); log=[];
+    const csv = 't_ms,foot,seq,dev_ms,'+Array.from({length:16},(_,i)=>'p'+(i+1)).join(',')+'\n'+log.join('\n')+'\n';
+    lastCsv = { blob: new Blob([csv], {type:'text/csv'}), name: csvName(), rows: log.length };
+    log = [];
+    $('save').style.display = ''; $('save').textContent = '⇩ Save CSV ('+lastCsv.rows+' rows)';
+    saveCsv();
   }
 };
+$('save').onclick = saveCsv;
 $('fence').oninput = e => $('fv').textContent = e.target.value;
 $('dark').onchange = e => document.documentElement.dataset.theme = e.target.checked ? 'dark' : '';
 
