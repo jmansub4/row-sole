@@ -67,6 +67,17 @@
   #fsbar:hover, #fsbar:active { opacity:1; }
   body.fs #fsbar { display:flex; }
   #fsbar button { padding:4px 9px; font-size:13px; }
+  /* review */
+  #cardRev { grid-column:1 / -1; display:none; }
+  main.review #cardRev { display:block; }
+  main.review.focus { grid-template-columns:1fr 1fr; }
+  @media (max-width:800px){ main.review.focus { grid-template-columns:1fr; } }
+  #chart { width:100%; height:min(46vh, 380px); display:block; touch-action:none; border-radius:8px; background:var(--bg); cursor:crosshair; }
+  .revbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; font-size:13px; color:var(--mute); }
+  .revbar button { padding:6px 10px; font-size:13px; }
+  .revinfo { display:flex; gap:14px; flex-wrap:wrap; font-size:13px; color:var(--mute); margin-top:6px; font-variant-numeric:tabular-nums; }
+  .revinfo b { color:var(--fg); }
+  .sw { display:inline-block; width:12px; height:3px; vertical-align:middle; margin-right:4px; border-radius:2px; }
   .logo.dk { display:none; }
   [data-theme="dark"] .logo.lt { display:none; }
   [data-theme="dark"] .logo.dk { display:block; }
@@ -78,7 +89,7 @@
   <img class="logo dk" src="row_sole_white_transparent.svg" alt="ROW-SOLE">
   <button id="cL">Connect LEFT</button>
   <button id="cR">Connect RIGHT</button>
-  <span class="seg" id="views"><button data-view="both" class="on">Both</button><button data-view="bal">Balance</button><button data-view="heat">Heatmap</button></span>
+  <span class="seg" id="views"><button data-view="both" class="on">Both</button><button data-view="bal">Balance</button><button data-view="heat">Heatmap</button><button data-view="review">Review</button></span>
   <button id="tare">Tare</button>
   <button id="fsb" title="full screen">⛶</button>
   <button id="more" title="show/hide settings">⋯</button>
@@ -93,6 +104,23 @@
 </div>
 <div id="fsbar"><span class="seg"><button data-view="both">Both</button><button data-view="bal">Bal</button><button data-view="heat">Heat</button></span><button id="fsx">✕</button></div>
 <main id="main">
+  <div class="card" id="cardRev">
+    <h2>Review a recording</h2>
+    <div class="revbar">
+      <button id="openCsv">📂 Open CSV</button><input type="file" id="csvFile" accept=".csv,text/csv" style="display:none">
+      <span id="revName">no file loaded</span>
+      <span style="margin-left:auto"></span>
+      <button id="revPlay" title="play / pause">▶</button>
+      <button id="revIn" title="zoom in">＋</button><button id="revOut" title="zoom out">－</button><button id="revFit" title="show everything">⟲ fit</button>
+      <label><input type="checkbox" id="revSmooth" checked> smooth</label>
+    </div>
+    <canvas id="chart"></canvas>
+    <div class="revinfo">
+      <span><i class="sw" style="background:#2b5bd6"></i>LEFT load</span><span><i class="sw" style="background:#e3001b"></i>RIGHT load</span><span><i class="sw" style="background:#0a7"></i>balance (R−L)</span>
+      <span style="margin-left:auto">t <b id="revT">—</b> s</span><span>L <b id="revL">—</b></span><span>R <b id="revR">—</b></span><span>bal <b id="revB">—</b></span><span>strokes <b id="revSpm">—</b>/min</span>
+    </div>
+    <div style="font-size:12px;color:var(--mute);margin-top:6px">Drag to pan · pinch or wheel to zoom · tap to put the cursor on a moment (heatmap and gauge follow it) · double-tap to fit.</div>
+  </div>
   <div class="card" id="cardBal">
     <h2>Balance</h2>
     <svg viewBox="0 0 400 230" id="gauge"></svg>
@@ -142,7 +170,7 @@ document.getElementById('cR').onclick = () => connect('R').catch(e=>alert(e));
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
-const BUILD = 16;
+const BUILD = 17;
 window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
 let smoothed = 0, inFence = true, recording=false, log=[];
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
@@ -179,12 +207,17 @@ $('dark').onchange = e => document.documentElement.dataset.theme = e.target.chec
 
 // ---------- layout / view ----------
 let view = 'both';
+let reviewing = false;
+const rev = { loaded:false, name:'', L:null, R:null, t0:0, t1:1, v0:0, v1:1, cur:null, playing:false, playT:0 };
 function setView(v){
   view = v;
   $('main').classList.toggle('focus', v!=='both');
+  $('main').classList.toggle('review', v==='review');
   document.body.classList.toggle('both', v==='both');
   $('cardBal').classList.toggle('hide', v==='heat');
   $('cardHeat').classList.toggle('hide', v==='bal');
+  reviewing = (v==='review');
+  if (reviewing && rev.loaded) { setTimeout(drawChart, 0); }
   for (const b of document.querySelectorAll('[data-view]')) b.classList.toggle('on', b.dataset.view===v);
   try { localStorage.setItem('rs_view', v); } catch(e){}
 }
@@ -291,7 +324,7 @@ function drawFoot(side){
 // ---------- main loop ----------
 let frames=0, lastHz=performance.now();
 function tick(){
-  if ($('sim').checked){ const src = feet.L.dev?'L':'R', dst = src==='L'?'R':'L';
+  if ($('sim').checked && !reviewing){ const src = feet.L.dev?'L':'R', dst = src==='L'?'R':'L';
     for(let p=1;p<=16;p++) feet[dst].pads[p] = feet[src].pads[p]*(0.9+0.2*Math.sin(performance.now()/700)); feet[dst].n = feet[src].n; }
   const lm = mean(feet.L), rm = mean(feet.R), tot = lm+rm;
   // -1 all left, +1 all right. Dividing by max(tot, FLOOR) instead of gating at a threshold means the
@@ -300,7 +333,7 @@ function tick(){
   const oneFoot = (!!feet.L.dev !== !!feet.R.dev) && !$('sim').checked;
   let bal = (rm-lm)/Math.max(tot, FLOOR);
   if (Math.abs(bal) < DEADBAND) bal = 0;                   // deadband: tiny imbalances read as centred
-  const k = 1/+$('smooth').value; smoothed += (bal-smoothed)*k;
+  const k = 1/+$('smooth').value; if (!reviewing) smoothed += (bal-smoothed)*k;
   const fence = +$('fence').value;
   drawGauge(smoothed, fence);
   $('bal').textContent = (smoothed*100).toFixed(0).replace(/^(-?)/, (m,s)=>s||'+') + '%';
@@ -314,6 +347,127 @@ function tick(){
   requestAnimationFrame(tick);
 }
 drawGauge(0,10); tick();
+
+// ---------- review (CSV playback) ----------
+const cv = $('chart'), ctx = cv.getContext('2d');
+$('openCsv').onclick = () => $('csvFile').click();
+$('csvFile').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(txt => loadCsv(txt, f.name)); e.target.value=''; };
+cv.addEventListener('dragover', e => e.preventDefault());
+cv.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) f.text().then(txt => loadCsv(txt, f.name)); });
+function loadCsv(txt, name){
+  const lines = txt.split(/\r?\n/).filter(l => l && !l.startsWith('t_ms'));
+  const F = { L:{t:[],load:[],pads:[]}, R:{t:[],load:[],pads:[]} };
+  let t0 = Infinity;
+  for (const l of lines){ const c = l.split(','); if (c.length < 20) continue; const t = +c[0]; if (t < t0) t0 = t; }
+  for (const l of lines){
+    const c = l.split(','); if (c.length < 20) continue;
+    const side = c[1].trim(); if (!F[side]) continue;
+    const pads = new Array(17).fill(0); let sum = 0;
+    for (let p=1;p<=16;p++){ pads[p] = +c[3+p]; sum += pads[p]; }
+    F[side].t.push((+c[0]-t0)/1000); F[side].load.push(sum/16); F[side].pads.push(pads);
+  }
+  for (const s of 'LR'){ F[s].sm = smooth(F[s].load, 5); }
+  rev.L = F.L; rev.R = F.R; rev.loaded = true; rev.name = name;
+  rev.t0 = 0; rev.t1 = Math.max(F.L.t[F.L.t.length-1]||0, F.R.t[F.R.t.length-1]||0, 1);
+  rev.v0 = rev.t0; rev.v1 = rev.t1; rev.cur = null; rev.playing = false; $('revPlay').textContent = '▶';
+  $('revName').textContent = name + ' · ' + (F.L.t.length+F.R.t.length) + ' rows · ' + fmtT(rev.t1);
+  if (view !== 'review') setView('review'); else drawChart();
+}
+function smooth(a, w){ const out = new Array(a.length); let acc = 0; const h = Math.floor(w/2);
+  for (let i=0;i<a.length;i++){ let s=0,n=0; for (let j=Math.max(0,i-h); j<=Math.min(a.length-1,i+h); j++){ s+=a[j]; n++; } out[i]=s/n; } return out; }
+function fmtT(t){ t = Math.round(t*10)/10; const m = Math.floor(t/60), s = Math.round((t-60*m)*10)/10; return (m? m+':' : '') + (m? s.toFixed(1).padStart(4,'0') : s.toFixed(1)) + (m?'':' s'); }
+function idxAt(side, t){ const a = rev[side].t; let lo=0, hi=a.length-1; if (!a.length) return -1; if (t<=a[0]) return 0; if (t>=a[hi]) return hi;
+  while (hi-lo>1){ const m=(lo+hi)>>1; if (a[m]<=t) lo=m; else hi=m; } return (t-a[lo] < a[hi]-t) ? lo : hi; }
+function balAt(t){ const iL = idxAt('L',t), iR = idxAt('R',t); const lm = iL<0?0:rev.L.load[iL], rm = iR<0?0:rev.R.load[iR];
+  return (rm-lm)/Math.max(lm+rm, 100); }
+function strokesPerMin(){ // peaks of total load inside the visible window
+  const side = rev.L.t.length >= rev.R.t.length ? 'L' : 'R', T = rev[side].t, Y = rev[side].sm;
+  let n=0, last=-1e9, mx=0; for (let i=0;i<Y.length;i++) if (T[i]>=rev.v0 && T[i]<=rev.v1) mx = Math.max(mx, Y[i]);
+  const thr = mx*0.5; let above=false;
+  for (let i=0;i<Y.length;i++){ if (T[i]<rev.v0 || T[i]>rev.v1) continue; if (!above && Y[i]>thr && T[i]-last>0.8){ above=true; n++; last=T[i]; } else if (above && Y[i]<thr*0.6) above=false; }
+  const span = rev.v1-rev.v0; return span>5 && n>1 ? (n-1)/((last-firstPeak())/60) : NaN;
+  function firstPeak(){ let a=false; for (let i=0;i<Y.length;i++){ if (T[i]<rev.v0) continue; if (Y[i]>thr) return T[i]; } return rev.v0; }
+}
+function drawChart(){
+  if (!rev.loaded) return;
+  const dpr = window.devicePixelRatio||1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W*dpr || cv.height !== H*dpr){ cv.width = W*dpr; cv.height = H*dpr; }
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  const css = getComputedStyle(document.documentElement), fg = css.getPropertyValue('--fg').trim(), mute = css.getPropertyValue('--mute').trim();
+  const padL = 44, padR = 40, padT = 10, padB = 24, pw = W-padL-padR, ph = H-padT-padB;
+  const x = t => padL + (t-rev.v0)/(rev.v1-rev.v0)*pw;
+  // y scale from visible data
+  let ymax = 50; const use = $('revSmooth').checked;
+  for (const s of 'LR'){ const T=rev[s].t, Y=use?rev[s].sm:rev[s].load; for (let i=0;i<Y.length;i++) if (T[i]>=rev.v0 && T[i]<=rev.v1 && Y[i]>ymax) ymax=Y[i]; }
+  ymax *= 1.08;
+  const y = v => padT + ph - v/ymax*ph, yb = b => padT + ph/2 - b*ph/2*0.9;
+  // grid
+  ctx.strokeStyle = mute; ctx.globalAlpha = .25; ctx.lineWidth = 1; ctx.font = '11px system-ui'; ctx.fillStyle = mute;
+  const span = rev.v1-rev.v0, step = span>600?120: span>240?60: span>120?30: span>40?10: span>12?5: span>4?1: 0.5;
+  for (let t = Math.ceil(rev.v0/step)*step; t <= rev.v1; t += step){ ctx.beginPath(); ctx.moveTo(x(t),padT); ctx.lineTo(x(t),padT+ph); ctx.stroke(); ctx.globalAlpha=1; ctx.textAlign='center'; ctx.fillText(fmtT(t).replace(' s',''), x(t), H-7); ctx.globalAlpha=.25; }
+  for (let k=0;k<=4;k++){ const v = ymax/1.08*k/4; ctx.beginPath(); ctx.moveTo(padL,y(v)); ctx.lineTo(padL+pw,y(v)); ctx.stroke(); ctx.globalAlpha=1; ctx.textAlign='right'; ctx.fillText(v.toFixed(0), padL-6, y(v)+4); ctx.globalAlpha=.25; }
+  ctx.globalAlpha = 1;
+  // balance band (right axis -100..+100 %)
+  ctx.strokeStyle = '#0a7'; ctx.lineWidth = 1.2; ctx.globalAlpha = .7; ctx.beginPath();
+  const nB = Math.min(600, pw); let first = true;
+  for (let i=0;i<=nB;i++){ const t = rev.v0 + span*i/nB; const b = Math.max(-1,Math.min(1,balAt(t))); const X = x(t), Y = yb(b); if (first){ ctx.moveTo(X,Y); first=false; } else ctx.lineTo(X,Y); }
+  ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.fillStyle = '#0a7'; ctx.textAlign = 'left'; ctx.fillText('R +100%', padL+pw+4, yb(1)+4); ctx.fillText('0', padL+pw+4, yb(0)+4); ctx.fillText('L −100%', padL+pw+4, yb(-1)+4);
+  ctx.strokeStyle = '#0a7'; ctx.globalAlpha=.3; ctx.setLineDash([3,4]); ctx.beginPath(); ctx.moveTo(padL,yb(0)); ctx.lineTo(padL+pw,yb(0)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha=1;
+  // load traces
+  for (const [s,col] of [['L','#2b5bd6'],['R','#e3001b']]){
+    const T=rev[s].t, Y=use?rev[s].sm:rev[s].load; if (!T.length) continue;
+    ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.beginPath(); let started=false;
+    const i0 = Math.max(0, idxAt(s, rev.v0)-1), i1 = Math.min(T.length-1, idxAt(s, rev.v1)+1);
+    const stride = Math.max(1, Math.floor((i1-i0)/(pw*2)));
+    for (let i=i0;i<=i1;i+=stride){ const X=x(T[i]), Yv=y(Y[i]); if (!started){ ctx.moveTo(X,Yv); started=true; } else ctx.lineTo(X,Yv); }
+    ctx.stroke();
+  }
+  // cursor
+  if (rev.cur !== null && rev.cur>=rev.v0 && rev.cur<=rev.v1){ ctx.strokeStyle = fg; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x(rev.cur),padT); ctx.lineTo(x(rev.cur),padT+ph); ctx.stroke(); }
+  ctx.fillStyle = mute; ctx.textAlign='left'; ctx.fillText('load (raw ADC mean of 16 pads)', padL+4, padT+12);
+  const spm = strokesPerMin(); $('revSpm').textContent = isNaN(spm)?'—':spm.toFixed(1);
+}
+function setCursor(t){
+  if (!rev.loaded) return; rev.cur = Math.max(rev.t0, Math.min(rev.t1, t));
+  for (const s of 'LR'){ const i = idxAt(s, rev.cur); if (i>=0){ feet[s].pads = rev[s].pads[i].slice(); } }
+  const iL = idxAt('L',rev.cur), iR = idxAt('R',rev.cur);
+  const lm = iL<0?0:rev.L.load[iL], rm = iR<0?0:rev.R.load[iR];
+  smoothed = (rm-lm)/Math.max(lm+rm,100);
+  $('revT').textContent = fmtT(rev.cur).replace(' s',''); $('revL').textContent = lm.toFixed(0); $('revR').textContent = rm.toFixed(0);
+  $('revB').textContent = (smoothed*100).toFixed(0).replace(/^(-?)/, (m,sg)=>sg||'+') + '%';
+  drawChart();
+}
+function zoomAt(tc, factor){ const span = (rev.v1-rev.v0)*factor; const f = (tc-rev.v0)/(rev.v1-rev.v0);
+  let v0 = tc - f*span, v1 = tc + (1-f)*span; const mn = 0.5;
+  if (v1-v0 < mn){ v0 = tc-mn/2; v1 = tc+mn/2; }
+  if (v0 < rev.t0){ v1 += rev.t0-v0; v0 = rev.t0; } if (v1 > rev.t1){ v0 -= v1-rev.t1; v1 = rev.t1; }
+  rev.v0 = Math.max(rev.t0, v0); rev.v1 = Math.min(rev.t1, v1); drawChart(); }
+function panBy(dt){ const span = rev.v1-rev.v0; let v0 = rev.v0+dt; if (v0<rev.t0) v0=rev.t0; if (v0+span>rev.t1) v0=rev.t1-span; rev.v0=v0; rev.v1=v0+span; drawChart(); }
+const tAtPx = px => rev.v0 + (px-44)/(cv.clientWidth-84)*(rev.v1-rev.v0);
+$('revIn').onclick = () => zoomAt(rev.cur ?? (rev.v0+rev.v1)/2, 0.5);
+$('revOut').onclick = () => zoomAt(rev.cur ?? (rev.v0+rev.v1)/2, 2);
+$('revFit').onclick = () => { rev.v0=rev.t0; rev.v1=rev.t1; drawChart(); };
+$('revSmooth').onchange = drawChart;
+cv.addEventListener('wheel', e => { e.preventDefault(); const r = cv.getBoundingClientRect(); zoomAt(tAtPx(e.clientX-r.left), e.deltaY>0?1.25:0.8); }, {passive:false});
+// pointer: drag = pan, tap = cursor, two fingers = pinch zoom, double tap = fit
+const ptrs = new Map(); let dragStart=null, pinch0=null, lastTap=0;
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e.clientX);
+  if (ptrs.size===1){ dragStart = {x:e.clientX, v0:rev.v0, moved:false}; } else if (ptrs.size===2){ const [a,b]=[...ptrs.values()]; pinch0 = {d:Math.abs(a-b), v0:rev.v0, v1:rev.v1, c:tAtPx((a+b)/2 - cv.getBoundingClientRect().left)}; dragStart=null; } });
+cv.addEventListener('pointermove', e => { if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, e.clientX);
+  if (ptrs.size===2 && pinch0){ const [a,b]=[...ptrs.values()]; const d=Math.max(10,Math.abs(a-b)); const span=(pinch0.v1-pinch0.v0)*pinch0.d/d; const f=(pinch0.c-pinch0.v0)/(pinch0.v1-pinch0.v0);
+      let v0=pinch0.c-f*span, v1=v0+span; if (v0<rev.t0){v1+=rev.t0-v0;v0=rev.t0;} if (v1>rev.t1){v0-=v1-rev.t1;v1=rev.t1;} rev.v0=Math.max(rev.t0,v0); rev.v1=Math.min(rev.t1,v1); drawChart(); }
+  else if (ptrs.size===1 && dragStart){ const dx = e.clientX-dragStart.x; if (Math.abs(dx)>4) dragStart.moved=true; if (dragStart.moved){ const span=rev.v1-rev.v0; rev.v0 = dragStart.v0; rev.v1 = dragStart.v0+span; panBy(-dx/(cv.clientWidth-84)*span); } } });
+cv.addEventListener('pointerup', e => { const wasTap = dragStart && !dragStart.moved && ptrs.size===1; ptrs.delete(e.pointerId); if (ptrs.size<2) pinch0=null;
+  if (wasTap){ const now = performance.now(); if (now-lastTap < 320){ rev.v0=rev.t0; rev.v1=rev.t1; drawChart(); } else { const r=cv.getBoundingClientRect(); setCursor(tAtPx(e.clientX-r.left)); } lastTap = now; }
+  dragStart=null; });
+cv.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); dragStart=null; pinch0=null; });
+// play: moves the cursor in real time through the visible window
+$('revPlay').onclick = () => { if (!rev.loaded) return; rev.playing = !rev.playing; $('revPlay').textContent = rev.playing?'❚❚':'▶';
+  if (rev.playing){ if (rev.cur===null || rev.cur>=rev.v1-0.05) rev.cur = rev.v0; rev.playT = performance.now(); playStep(); } };
+function playStep(){ if (!rev.playing) return; const now = performance.now(); const t = rev.cur + (now-rev.playT)/1000; rev.playT = now;
+  if (t >= rev.v1){ setCursor(rev.v1); rev.playing=false; $('revPlay').textContent='▶'; return; } setCursor(t); requestAnimationFrame(playStep); }
+window.addEventListener('resize', () => { if (reviewing) drawChart(); });
 </script>
 </body>
 </html>
