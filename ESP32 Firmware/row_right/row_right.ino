@@ -1,5 +1,5 @@
 // Rowing foot-pressure sensor, one foot, BLE streaming
-// Board: ESP32S3 Dev Module, PSRAM = OPI, Flash = 16MB
+// Board: Lonely Binary ESP32 + LiPo charger (classic ESP32). Arduino IDE: ESP32 Dev Module, Flash 4 MB, Partition Huge APP, upload 921600
 // Phone test: nRF Connect -> scan for ROW_LEFT -> connect -> enable notify on the characteristic
 
 #include <BLEDevice.h>
@@ -14,8 +14,8 @@
 #define SERVICE_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 #define CHAR_UUID    "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 
-const int S[4] = {4, 5, 6, 7};
-const int SIG = 1;
+const int S[4] = {25, 26, 27, 14};   // mux S0..S3 (board labels DAC1, DAC2, 27, R16)
+const int SIG = 34;                  // mux SIG, ADC1 (board label A1.6 / R4); 47k pull-down to GND
 
 // pad label at each mux channel (1-2 heel, 3-14 four rows of 3, 15-16 toes)
 const uint8_t PAD[16] = {6, 3, 2, 1, 9, 12, 15, 16, 13, 4, 7, 10, 5, 8, 11, 14};
