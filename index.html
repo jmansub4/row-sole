@@ -81,6 +81,12 @@
   .revbar button { padding:6px 10px; font-size:13px; }
   .revinfo { display:flex; gap:14px; flex-wrap:wrap; font-size:13px; color:var(--mute); margin-top:6px; font-variant-numeric:tabular-nums; }
   .revinfo b { color:var(--fg); }
+  #cardWrap { position:fixed; inset:0; z-index:60; background:#111; display:flex; flex-direction:column; }
+  #cardWrap.hide { display:none; }
+  .cardbar { display:flex; gap:8px; align-items:center; padding:10px 12px; color:#eee; font-size:14px; background:#1b1b1b; }
+  .cardbar button { padding:7px 12px; font-size:13px; }
+  .cardscroll { flex:1; overflow:auto; display:flex; justify-content:center; align-items:flex-start; padding:10px; }
+  #cardCanvas { width:min(100%, 72vh); height:auto; border-radius:10px; box-shadow:0 6px 30px rgba(0,0,0,.6); }
   .sw { display:inline-block; width:12px; height:3px; vertical-align:middle; margin-right:4px; border-radius:2px; }
   .logo.dk { display:none; }
   [data-theme="dark"] .logo.lt { display:none; }
@@ -107,6 +113,10 @@
   <span id="status" style="margin-left:auto;color:var(--mute);font-size:14px">not connected</span>
 </div>
 <div id="fsbar"><span class="seg"><button data-view="both">Both</button><button data-view="bal">Bal</button><button data-view="heat">Heat</button></span><button id="fsx">✕</button></div>
+<div id="cardWrap" class="hide">
+  <div class="cardbar"><b>Session card</b><span style="margin-left:auto"></span><button id="cardSave">⬇ Save image</button><button id="cardClose">✕ Close</button></div>
+  <div class="cardscroll"><canvas id="cardCanvas" width="1080" height="1350"></canvas></div>
+</div>
 <main id="main">
   <div class="card" id="cardRev">
     <h2>Review a recording</h2>
@@ -117,6 +127,7 @@
       <button id="revPlay" title="play / pause">▶</button>
       <button id="revIn" title="zoom in">＋</button><button id="revOut" title="zoom out">－</button><button id="revFit" title="show everything">⟲ fit</button>
       <label><input type="checkbox" id="revSmooth" checked> smooth</label>
+      <button id="cardBtn" title="one-page summary of this recording">🪪 Session card</button>
     </div>
     <canvas id="chart"></canvas>
     <div class="revinfo">
@@ -212,7 +223,7 @@ for (const side of 'LR') document.getElementById('c'+side).onclick = () => {
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
-const BUILD = 18;
+const BUILD = 19;
 window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
 let smoothed = 0, inFence = true, recording=false, log=[], gapTotal = 0, gapSince = 0;
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
@@ -519,6 +530,113 @@ $('revPlay').onclick = () => { if (!rev.loaded) return; rev.playing = !rev.playi
 function playStep(){ if (!rev.playing) return; const now = performance.now(); const t = rev.cur + (now-rev.playT)/1000; rev.playT = now;
   if (t >= rev.v1){ setCursor(rev.v1); rev.playing=false; $('revPlay').textContent='▶'; return; } setCursor(t); requestAnimationFrame(playStep); }
 window.addEventListener('resize', () => { if (reviewing) drawChart(); });
+
+// ---------------- Session card: one-page summary of a loaded recording ----------------
+function sessionStats(){
+  const dt = 0.04, T = rev.t1; const N = Math.floor(T/dt)+1;
+  const interp = (side) => { const t = rev[side].t, P = rev[side].pads; const out = new Array(N); let j = 0;
+    for (let i=0;i<N;i++){ const x = i*dt; while (j < t.length-2 && t[j+1] < x) j++; const a=t[j], b=t[j+1]; const u = (b>a) ? Math.min(1, Math.max(0,(x-a)/(b-a))) : 0;
+      const pa=P[j], pb=P[Math.min(j+1,P.length-1)]; const row = new Float32Array(16); for (let p=0;p<16;p++) row[p] = pa[p+1]+(pb[p+1]-pa[p+1])*u; out[i]=row; }
+    return out; };
+  const FL = interp('L'), FR = interp('R');
+  const sum = r => { let s=0; for (let p=0;p<16;p++) s+=r[p]; return s/16; };
+  const L = FL.map(sum), R = FR.map(sum), both = L.map((v,i)=>v+R[i]);
+  const sorted = [...both].sort((a,b)=>a-b); const thr = Math.max(60, sorted[Math.floor(sorted.length*0.6)]);
+  const peaks = []; for (let i=1;i<N-1;i++){ if (both[i]>=thr && both[i]>=both[i-1] && both[i]>both[i+1]){ if (peaks.length && i-peaks[peaks.length-1] < 25){ if (both[i] > both[peaks[peaks.length-1]]) peaks[peaks.length-1]=i; } else peaks.push(i); } }
+  const drives = []; for (const i of peaks){ let a=i, b=i; while (a>0 && both[a]>0.15*both[i] && i-a<60) a--; while (b<N-1 && both[b]>0.15*both[i] && b-i<60) b++; if (b-a>=6) drives.push([a,b,i]); }
+  const NB = 20; const POSX = [], POSY = []; for (let p=1;p<=16;p++){ POSX.push(POS[p][0]); POSY.push(POS[p][1]); }
+  const prof = {L:[],R:[]}, maps = {L:new Float32Array(16),R:new Float32Array(16)}, cop = {L:[],R:[]}; const bal = [], dur = [];
+  for (const [a,b,i] of drives){
+    for (const [side,F] of [['L',FL],['R',FR]]){
+      const pr = [], tr = []; for (let k=0;k<NB;k++){ const idx = Math.round(a+(b-a)*k/(NB-1)); const r = F[idx]; let sx=0,sy=0,w=0; for (let p=0;p<16;p++){ sx+=r[p]*POSX[p]; sy+=r[p]*POSY[p]; w+=r[p]; } pr.push(sum(r)); tr.push([w>0?sx/w:0, w>0?sy/w:0, sum(r)]); }
+      prof[side].push(pr); cop[side].push(tr);
+      let n=0; for (let idx=a; idx<=b; idx++){ for (let p=0;p<16;p++) maps[side][p]+=F[idx][p]; n++; } maps[side].n = (maps[side].n||0)+n;
+    }
+    bal.push((R[i]-L[i])/(R[i]+L[i])*100); dur.push((b-a)*dt);
+  }
+  for (const side of 'LR'){ const n = maps[side].n||1; for (let p=0;p<16;p++) maps[side][p]/=n; }
+  const mean = arr => arr.reduce((a,b)=>a+b,0)/Math.max(1,arr.length);
+  const avgProf = side => { const m = new Array(NB).fill(0), lo=[], hi=[]; for (let k=0;k<NB;k++){ const col = prof[side].map(r=>r[k]).sort((a,b)=>a-b); m[k]=mean(col); lo.push(col[Math.floor(col.length*0.25)]||0); hi.push(col[Math.floor(col.length*0.75)]||0); } return {m,lo,hi}; };
+  const avgCop = side => { const out=[]; for (let k=0;k<NB;k++){ let x=0,y=0,l=0; for (const tr of cop[side]){ x+=tr[k][0]; y+=tr[k][1]; l+=tr[k][2]; } const n=Math.max(1,cop[side].length); out.push([x/n,y/n,l/n]); } return out; };
+  const tpk = drives.map(d=>d[2]*dt); const gaps = tpk.slice(1).map((t,i)=>t-tpk[i]); const g2 = gaps.filter(g=>g<8).sort((a,b)=>a-b);
+  const spm = g2.length ? 60/g2[Math.floor(g2.length/2)] : 0;
+  const pieces = [0]; for (const g of gaps) pieces.push(pieces[pieces.length-1] + (g>20?1:0));
+  let lsum=0,bsum=0; for (let i=0;i<N;i++) if (both[i]>thr){ lsum+=L[i]; bsum+=both[i]; }
+  const sb = [...bal].sort((a,b)=>a-b);
+  return { drives:drives.length, spm, dur:mean(dur), shareL: bsum? lsum/bsum*100 : 50, medBal: sb.length? sb[Math.floor(sb.length/2)] : 0,
+           prof:{L:avgProf('L'),R:avgProf('R')}, maps, cop:{L:avgCop('L'),R:avgCop('R')}, bal, tpk, pieces, NB, duration:T };
+}
+function drawSessionCard(){
+  const S = sessionStats(); const cv = $('cardCanvas'), W = cv.width, H = cv.height, c = cv.getContext('2d');
+  const CL='#e76624', CR='#338ced', TXT='#efefef', TX2='#9c9c9c', CARD='#212123', GRID='#3c3c40';
+  const font = (sz,b) => c.font = `${b?'700':'400'} ${sz}px -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`;
+  const text = (x,y,s,sz,col,b,al) => { font(sz,b); c.fillStyle=col; c.textAlign=al||'left'; c.fillText(s,x,y); };
+  const rr = (x,y,w,h,r,col) => { c.fillStyle=col; c.beginPath(); c.roundRect(x,y,w,h,r); c.fill(); };
+  c.fillStyle='#191919'; c.fillRect(0,0,W,H);
+  const name = (rev.name||'').replace(/^rowsole_/,'').replace(/\.csv$/,'').replace(/_/g,' ');
+  text(48,66,'Row-Sole session card',40,TXT,true); text(48,100,`${name} · ${fmtT(S.duration)} · ${S.drives} strokes`,19,TX2);
+  const tiles = [[`${S.drives}`,'strokes'],[`${S.spm.toFixed(0)}`,'strokes / min'],[`${S.dur.toFixed(2)} s`,'avg drive'],[`${S.shareL.toFixed(0)} / ${(100-S.shareL).toFixed(0)}`,'L / R share %'],[`${S.medBal>0?'+':''}${S.medBal.toFixed(0)}%`,'median balance (+R)']];
+  tiles.forEach(([v,l],k) => { const x = 48 + k*198; rr(x,122,186,84,10,CARD); text(x+14,166,v,28,TXT,true); text(x+14,192,l,13,TX2); });
+  // feet
+  rr(48,228,984,600,16,CARD); text(76,270,'Where the weight goes',26,TXT,true); text(76,298,'average pressure over every drive · white line = centre of pressure, catch to finish',14,TX2);
+  const SC = 1.75, FW = 100*SC, FH = 230*SC, FY = 318; let vmax = 1; for (const s of 'LR') for (let p=0;p<16;p++) vmax = Math.max(vmax, S.maps[s][p]);
+  const ramp = [[41,41,43],[89,56,26],[158,92,15],[217,143,13],[250,204,77],[255,242,191]];
+  const seq = v => { v=Math.max(0,Math.min(1,v))*(ramp.length-1); const i=Math.floor(v), j=Math.min(i+1,ramp.length-1), u=v-i; return ramp[i].map((a,k)=>Math.round(a+(ramp[j][k]-a)*u)); };
+  const feet = [['L',540-FW-70,true,CL],['R',540+70,false,CR]];
+  for (const [side,X,mirror,col] of feet){
+    const off = document.createElement('canvas'); off.width=Math.round(FW); off.height=Math.round(FH); const o = off.getContext('2d');
+    o.fillStyle='#000'; o.fillRect(0,0,off.width,off.height); o.globalCompositeOperation='lighter';
+    for (let p=1;p<=16;p++){ const v = S.maps[side][p-1]/vmax; if (v<=0) continue; let [x,y]=POS[p]; if (mirror) x = 100-x; x*=SC; y*=SC; const r = 24*SC;
+      const gdt = o.createRadialGradient(x,y,0,x,y,r); gdt.addColorStop(0,`rgba(255,255,255,${Math.min(1,v)})`); gdt.addColorStop(0.45,`rgba(255,255,255,${Math.min(1,v)*0.55})`); gdt.addColorStop(1,'rgba(255,255,255,0)'); o.fillStyle=gdt; o.beginPath(); o.arc(x,y,r,0,Math.PI*2); o.fill(); }
+    const im = o.getImageData(0,0,off.width,off.height), d = im.data;
+    for (let i=0;i<d.length;i+=4){ const [r,g,b] = seq(d[i]/255*1.1); d[i]=r; d[i+1]=g; d[i+2]=b; d[i+3]=255; }
+    o.globalCompositeOperation='source-over'; o.putImageData(im,0,0);
+    c.save(); c.translate(X,FY); c.scale(SC,SC); if (mirror){ c.translate(100,0); c.scale(-1,1); } const path = new Path2D(OUTLINE_D); c.clip(path); c.restore();
+    c.save(); c.translate(X,FY); c.scale(SC,SC); if (mirror){ c.translate(100,0); c.scale(-1,1); } c.clip(new Path2D(OUTLINE_D)); c.scale(1/SC,1/SC); if (mirror){ c.scale(-1,1); c.translate(-FW,0); } c.drawImage(off,0,0); c.restore();
+    c.save(); c.translate(X,FY); c.scale(SC,SC); if (mirror){ c.translate(100,0); c.scale(-1,1); } c.strokeStyle='rgba(255,255,255,.55)'; c.lineWidth=1.2/SC*1.6; c.stroke(new Path2D(OUTLINE_D)); c.restore();
+    // CoP trail over the loaded part of the drive
+    const tr = S.cop[side]; let mx = 0; for (const t of tr) mx = Math.max(mx, t[2]); const keep = tr.map((t,i)=>t[2]>0.2*mx?i:-1).filter(i=>i>=0);
+    if (keep.length >= 2){ const seg = tr.slice(keep[0], keep[keep.length-1]+1); const pts = seg.map(([x,y]) => [ (mirror?100-x:x)*SC+X, y*SC+FY ]);
+      c.strokeStyle='rgba(255,255,255,.9)'; c.lineWidth=3; c.beginPath(); pts.forEach((p,i)=> i?c.lineTo(...p):c.moveTo(...p)); c.stroke();
+      let ip = 0; seg.forEach((t,i)=>{ if (t[2]>seg[ip][2]) ip=i; });
+      for (const [q,lab,dy,r] of [[ip,'',0,10],[0,'catch',-16,7],[pts.length-1,'finish',24,7]]){ const [x,y]=pts[q]; c.fillStyle='#191919'; c.beginPath(); c.arc(x,y,r+2.5,0,Math.PI*2); c.fill(); c.fillStyle=col; c.beginPath(); c.arc(x,y,r,0,Math.PI*2); c.fill(); if (lab) text(x,y+dy,lab,13,TXT,false,'center'); }
+    }
+    const share = side==='L' ? S.shareL : 100-S.shareL;
+    c.fillStyle=col; c.fillRect(X+FW/2-60, FY+FH+14, 120, 4);
+    text(X+FW/2, FY+FH+42, side==='L'?'LEFT':'RIGHT', 15, col, true, 'center'); text(X+FW/2, FY+FH+76, `${share.toFixed(0)}%`, 32, TXT, true, 'center'); text(X+FW/2, FY+FH+96, 'of total load', 12, TX2, false, 'center');
+  }
+  // average drive
+  rr(48,852,984,236,16,CARD); text(76,892,'The average drive',24,TXT,true); text(76,918,`all ${S.drives} strokes laid on top of each other, catch to finish`,14,TX2);
+  const ax=120, ay=934, aw=870, ah=112; const ymax = Math.max(1, ...S.prof.L.m, ...S.prof.R.m)*1.15;
+  c.strokeStyle=GRID; c.lineWidth=1; for (let k=0;k<=4;k++){ const y = ay+ah-ah*k/4; c.beginPath(); c.moveTo(ax,y); c.lineTo(ax+aw,y); c.stroke(); text(ax-10,y+4,(ymax*k/4).toFixed(0),12,TX2,false,'right'); }
+  [['catch',0,'left'],['mid-drive',.5,'center'],['finish',1,'right']].forEach(([l,k,al]) => text(ax+aw*k, ay+ah+22, l, 13, TX2, false, al));
+  for (const [side,col] of [['L',CL],['R',CR]]){ const {m,lo,hi} = S.prof[side]; const xs = m.map((_,k)=>ax+aw*k/(S.NB-1)); const Y = v => ay+ah-ah*v/ymax;
+    c.fillStyle = col+'2e'; c.beginPath(); hi.forEach((v,k)=> k?c.lineTo(xs[k],Y(v)):c.moveTo(xs[k],Y(v))); for (let k=lo.length-1;k>=0;k--) c.lineTo(xs[k],Y(lo[k])); c.closePath(); c.fill();
+    c.strokeStyle=col; c.lineWidth=3; c.beginPath(); m.forEach((v,k)=> k?c.lineTo(xs[k],Y(v)):c.moveTo(xs[k],Y(v))); c.stroke();
+    let i=0; m.forEach((v,k)=>{ if (v>m[i]) i=k; }); text(xs[i]+(side==='R'?10:-10), Y(m[i])-10, side==='L'?'LEFT':'RIGHT', 13, col, true, side==='R'?'left':'right'); }
+  // balance strip
+  rr(48,1112,984,206,16,CARD); text(76,1150,'Balance, stroke by stroke',24,TXT,true); text(76,1174,'peak-of-drive balance per stroke · orange = left foot harder · blue = right · green band = within 5 %',13,TX2);
+  const bx=120, by=1206, bw=870, bh=92, mid=by+bh/2, lim=50;
+  c.fillStyle='rgba(10,172,35,.18)'; c.fillRect(bx, mid-bh/2*5/lim, bw, bh*5/lim);
+  c.strokeStyle=GRID; for (const v of [-40,-20,20,40]){ const y = mid-bh/2*v/lim; c.beginPath(); c.moveTo(bx,y); c.lineTo(bx+bw,y); c.stroke(); text(bx-10,y+4,(v>0?'+':'')+v+'%',11,TX2,false,'right'); }
+  c.strokeStyle='rgba(255,255,255,.5)'; c.beginPath(); c.moveTo(bx,mid); c.lineTo(bx+bw,mid); c.stroke();
+  const n = S.bal.length, slot = bw/Math.max(n,1), barw = Math.max(2, slot-2);
+  S.bal.forEach((v,k)=>{ v = Math.max(-lim, Math.min(lim, v)); const x = bx+k*slot+1, y1 = mid-bh/2*v/lim; c.fillStyle = v>0?CR:CL; c.fillRect(x, Math.min(mid,y1), barw, Math.abs(mid-y1)); });
+  const np_ = S.pieces.length ? S.pieces[S.pieces.length-1]+1 : 0;
+  for (let pid=0; pid<np_; pid++){ const ks = S.pieces.map((p,i)=>p===pid?i:-1).filter(i=>i>=0); if (!ks.length) continue; const xa = bx+ks[0]*slot, xb = bx+(ks[ks.length-1]+1)*slot;
+    if (pid>0){ c.strokeStyle='rgba(255,255,255,.25)'; c.beginPath(); c.moveTo(xa-1,by-6); c.lineTo(xa-1,by+bh+6); c.stroke(); }
+    const sub = ks.map(i=>S.bal[i]); const avg = sub.reduce((a,b)=>a+b,0)/sub.length; let lab = `${ks.length} strokes · avg ${avg>0?'+':''}${avg.toFixed(0)}%`; if (np_>1) lab = `piece ${pid+1} · ` + lab;
+    if (xb-xa > 150) text((xa+xb)/2, by-8, lab, 12, TXT, true, 'center'); }
+  text(W-48, H-22, 'Row-Sole · jmansub4.github.io/row-sole', 12, TX2, false, 'right');
+}
+$('cardBtn').onclick = () => { if (!rev.loaded){ alert('Open a recording first.'); return; } drawSessionCard(); $('cardWrap').classList.remove('hide'); };
+$('cardClose').onclick = () => $('cardWrap').classList.add('hide');
+$('cardSave').onclick = () => { const name = (rev.name||'rowsole').replace(/\.csv$/,'') + '_card.png';
+  $('cardCanvas').toBlob(async blob => { const file = new File([blob], name, {type:'image/png'});
+    if (navigator.canShare && navigator.canShare({files:[file]})) { try { await navigator.share({files:[file], title:name}); return; } catch(e){ if (e && e.name==='AbortError') return; } }
+    const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{ a.remove(); URL.revokeObjectURL(url); }, 4000);
+    setTimeout(()=>{ if (/iP(hone|ad|od)/.test(navigator.userAgent)) window.open(URL.createObjectURL(blob), '_blank'); }, 600);
+  }, 'image/png'); };
 </script>
 </body>
 </html>
