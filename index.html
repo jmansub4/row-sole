@@ -223,7 +223,7 @@ for (const side of 'LR') document.getElementById('c'+side).onclick = () => {
 
 // ---------- processing ----------
 const $ = id => document.getElementById(id);
-const BUILD = 19;
+const BUILD = 20;
 window.addEventListener('error', e => { const s=$('status'); if (s) s.textContent = 'error: ' + (e.message||e); });
 let smoothed = 0, inFence = true, recording=false, log=[], gapTotal = 0, gapSince = 0;
 function mean(f){ let s=0; for(let p=1;p<=16;p++) s += Math.max(0, f.pads[p]-f.tare[p]); return s/16; }
@@ -578,7 +578,7 @@ function drawSessionCard(){
   const tiles = [[`${S.drives}`,'strokes'],[`${S.spm.toFixed(0)}`,'strokes / min'],[`${S.dur.toFixed(2)} s`,'avg drive'],[`${S.shareL.toFixed(0)} / ${(100-S.shareL).toFixed(0)}`,'L / R share %'],[`${S.medBal>0?'+':''}${S.medBal.toFixed(0)}%`,'median balance (+R)']];
   tiles.forEach(([v,l],k) => { const x = 48 + k*198; rr(x,122,186,84,10,CARD); text(x+14,166,v,28,TXT,true); text(x+14,192,l,13,TX2); });
   // feet
-  rr(48,228,984,600,16,CARD); text(76,270,'Where the weight goes',26,TXT,true); text(76,298,'average pressure over every drive · white line = centre of pressure, catch to finish',14,TX2);
+  rr(48,228,984,600,16,CARD); text(76,270,'Where the weight goes',26,TXT,true); text(1004,270,'brighter = more pressure · white line = centre of pressure',13,TX2,false,'right');
   const SC = 1.75, FW = 100*SC, FH = 230*SC, FY = 318; let vmax = 1; for (const s of 'LR') for (let p=0;p<16;p++) vmax = Math.max(vmax, S.maps[s][p]);
   const ramp = [[41,41,43],[89,56,26],[158,92,15],[217,143,13],[250,204,77],[255,242,191]];
   const seq = v => { v=Math.max(0,Math.min(1,v))*(ramp.length-1); const i=Math.floor(v), j=Math.min(i+1,ramp.length-1), u=v-i; return ramp[i].map((a,k)=>Math.round(a+(ramp[j][k]-a)*u)); };
@@ -606,19 +606,23 @@ function drawSessionCard(){
     text(X+FW/2, FY+FH+42, side==='L'?'LEFT':'RIGHT', 15, col, true, 'center'); text(X+FW/2, FY+FH+76, `${share.toFixed(0)}%`, 32, TXT, true, 'center'); text(X+FW/2, FY+FH+96, 'of total load', 12, TX2, false, 'center');
   }
   // average drive
-  rr(48,852,984,236,16,CARD); text(76,892,'The average drive',24,TXT,true); text(76,918,`all ${S.drives} strokes laid on top of each other, catch to finish`,14,TX2);
-  const ax=120, ay=934, aw=870, ah=112; const ymax = Math.max(1, ...S.prof.L.m, ...S.prof.R.m)*1.15;
+  rr(48,852,984,236,16,CARD); text(76,892,'The average drive',24,TXT,true); text(1004,892,`${S.drives} strokes overlaid`,13,TX2,false,'right');
+  const ax=150, ay=916, aw=840, ah=112; const ymax = Math.max(1, ...S.prof.L.m, ...S.prof.R.m)*1.15;
   c.strokeStyle=GRID; c.lineWidth=1; for (let k=0;k<=4;k++){ const y = ay+ah-ah*k/4; c.beginPath(); c.moveTo(ax,y); c.lineTo(ax+aw,y); c.stroke(); text(ax-10,y+4,(ymax*k/4).toFixed(0),12,TX2,false,'right'); }
   [['catch',0,'left'],['mid-drive',.5,'center'],['finish',1,'right']].forEach(([l,k,al]) => text(ax+aw*k, ay+ah+22, l, 13, TX2, false, al));
+  text(ax+aw/2, ay+ah+42, 'Drive phase', 12, TX2, false, 'center');
+  c.save(); c.translate(70, ay+ah/2); c.rotate(-Math.PI/2); text(0,0,'Load (mean of 16 zones, ADC)',12,TX2,false,'center'); c.restore();
   for (const [side,col] of [['L',CL],['R',CR]]){ const {m,lo,hi} = S.prof[side]; const xs = m.map((_,k)=>ax+aw*k/(S.NB-1)); const Y = v => ay+ah-ah*v/ymax;
     c.fillStyle = col+'2e'; c.beginPath(); hi.forEach((v,k)=> k?c.lineTo(xs[k],Y(v)):c.moveTo(xs[k],Y(v))); for (let k=lo.length-1;k>=0;k--) c.lineTo(xs[k],Y(lo[k])); c.closePath(); c.fill();
     c.strokeStyle=col; c.lineWidth=3; c.beginPath(); m.forEach((v,k)=> k?c.lineTo(xs[k],Y(v)):c.moveTo(xs[k],Y(v))); c.stroke();
     let i=0; m.forEach((v,k)=>{ if (v>m[i]) i=k; }); text(xs[i]+(side==='R'?10:-10), Y(m[i])-10, side==='L'?'LEFT':'RIGHT', 13, col, true, side==='R'?'left':'right'); }
   // balance strip
-  rr(48,1112,984,206,16,CARD); text(76,1150,'Balance, stroke by stroke',24,TXT,true); text(76,1174,'peak-of-drive balance per stroke · orange = left foot harder · blue = right · green band = within 5 %',13,TX2);
-  const bx=120, by=1206, bw=870, bh=92, mid=by+bh/2, lim=50;
+  rr(48,1112,984,206,16,CARD); text(76,1150,'Balance, stroke by stroke',24,TXT,true); text(1004,1150,'green band = within 5 %',13,TX2,false,'right');
+  const bx=150, by=1186, bw=840, bh=84, mid=by+bh/2, lim=50;
   c.fillStyle='rgba(10,172,35,.18)'; c.fillRect(bx, mid-bh/2*5/lim, bw, bh*5/lim);
   c.strokeStyle=GRID; for (const v of [-40,-20,20,40]){ const y = mid-bh/2*v/lim; c.beginPath(); c.moveTo(bx,y); c.lineTo(bx+bw,y); c.stroke(); text(bx-10,y+4,(v>0?'+':'')+v+'%',11,TX2,false,'right'); }
+  text(bx-10, by-4, 'right harder', 11, CR, true, 'right'); text(bx-10, by+bh+14, 'left harder', 11, CL, true, 'right');
+  c.save(); c.translate(70, mid); c.rotate(-Math.PI/2); text(0,0,'Balance at peak',12,TX2,false,'center'); c.restore();
   c.strokeStyle='rgba(255,255,255,.5)'; c.beginPath(); c.moveTo(bx,mid); c.lineTo(bx+bw,mid); c.stroke();
   const n = S.bal.length, slot = bw/Math.max(n,1), barw = Math.max(2, slot-2);
   S.bal.forEach((v,k)=>{ v = Math.max(-lim, Math.min(lim, v)); const x = bx+k*slot+1, y1 = mid-bh/2*v/lim; c.fillStyle = v>0?CR:CL; c.fillRect(x, Math.min(mid,y1), barw, Math.abs(mid-y1)); });
@@ -627,6 +631,8 @@ function drawSessionCard(){
     if (pid>0){ c.strokeStyle='rgba(255,255,255,.25)'; c.beginPath(); c.moveTo(xa-1,by-6); c.lineTo(xa-1,by+bh+6); c.stroke(); }
     const sub = ks.map(i=>S.bal[i]); const avg = sub.reduce((a,b)=>a+b,0)/sub.length; let lab = `${ks.length} strokes · avg ${avg>0?'+':''}${avg.toFixed(0)}%`; if (np_>1) lab = `piece ${pid+1} · ` + lab;
     if (xb-xa > 150) text((xa+xb)/2, by-8, lab, 12, TXT, true, 'center'); }
+  for (let k=0;k<n;k+=10){ text(bx+k*slot+slot/2, by+bh+16, String(k+1), 11, TX2, false, 'center'); }
+  text(bx+bw/2, by+bh+34, 'Stroke number', 12, TX2, false, 'center');
   text(W-48, H-22, 'Row-Sole · jmansub4.github.io/row-sole', 12, TX2, false, 'right');
 }
 $('cardBtn').onclick = () => { if (!rev.loaded){ alert('Open a recording first.'); return; } drawSessionCard(); $('cardWrap').classList.remove('hide'); };
